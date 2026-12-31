@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Pages\CompetitionsIndexRequest;
 use App\Models\Country;
 use App\Models\League;
+use App\Support\Competition\CompetitionContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -13,14 +14,14 @@ use Inertia\Response;
 
 class CompetitionsController extends Controller
 {
-    public function __invoke(CompetitionsIndexRequest $request): Response
+    public function __invoke(CompetitionsIndexRequest $request, CompetitionContext $context): Response
     {
         $search = trim((string) $request->validated('search', ''));
         $internationalCountryIds = Country::query()
             ->whereIn(DB::raw('LOWER(name)'), ['europe', 'international', 'world'])
             ->pluck('id');
 
-        $domesticQuery = League::query()
+        $domesticQuery = $context->directory()
             ->whereNotNull('country_id')
             ->whereNotIn('country_id', $internationalCountryIds);
 
@@ -33,7 +34,7 @@ class CompetitionsController extends Controller
             ->withQueryString()
             ->through(fn (League $league): array => $this->competitionSummary($league));
 
-        $internationalQuery = League::query()
+        $internationalQuery = $context->directory()
             ->where(function (Builder $query) use ($internationalCountryIds): void {
                 $query->whereNull('country_id')
                     ->orWhereIn('country_id', $internationalCountryIds);
@@ -70,7 +71,7 @@ class CompetitionsController extends Controller
 
     private function competitionSummary(League $league): array
     {
-        $season = $league->fixtures()->max('season')
+        $season = $league->directory_season
             ?? $league->standings()->max('season')
             ?? $league->teamStatistics()->max('season')
             ?? $league->playerSeasonStats()->max('season');

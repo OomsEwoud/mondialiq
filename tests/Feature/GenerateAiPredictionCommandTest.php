@@ -122,7 +122,7 @@ function createGenerateAiPredictionFixture(): Fixture
         'away_team_id' => $awayTeam->id,
         'round_name' => 'Group Stage - Matchday 1',
         'season' => 2026,
-        'match_date' => '2026-06-12 18:00:00',
+        'match_date' => now('Europe/Brussels')->addDay()->toDateTimeString(),
         'status_long' => 'Not Started',
     ]);
 }

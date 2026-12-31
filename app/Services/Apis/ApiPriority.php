@@ -13,7 +13,7 @@ enum ApiPriority: int
     public static function forPhase(string $phase): self
     {
         return match ($phase) {
-            'live' => self::Critical,
+            'live','legacy-live' => self::Critical,
             'pre-match', 'post-match', 'player-stats' => self::High,
             'reference-data' => self::Low,
             default => self::Normal,

@@ -431,3 +431,20 @@ function fixturePayloadWithTeams(
         ],
     ];
 }
+
+test('provider UTC offsets convert to Belgian wall time and protected teams cannot change', function () {
+    League::create(['external_id' => 39, 'name' => 'Test', 'type' => 'League']);
+    $payload = fixturePayloadWithTeams(40001, 39, 10, 'Home', 'https://example.org/h', 11, 'Away', 'https://example.org/a');
+    $service = app(FixtureService::class);
+    $service->storeFixtures([$payload]);
+    $game = Fixture::sole();
+    expect($game->kickoffAt())->toBe('2026-06-12T20:00:00+02:00');
+    $game->predictions()->create(['source' => 'user', 'user_id' => User::factory()->create()->id]);
+    $payload['fixture']['date'] = '2026-12-12T18:00:00+00:00';
+    $payload['fixture']['status'] = ['short' => 'PST', 'long' => 'Match Postponed'];
+    $service->storeFixtures([$payload]);
+    expect($game->fresh()->kickoffAt())->toBe('2026-12-12T19:00:00+01:00')->and($game->fresh()->acceptsPredictions())->toBeFalse();
+    $payload['teams']['home']['id'] = 12;
+    expect(fn () => $service->storeFixtures([$payload]))->toThrow(RuntimeException::class, 'identity conflict');
+    expect($game->fresh()->homeTeam->external_id)->toBe(10);
+});

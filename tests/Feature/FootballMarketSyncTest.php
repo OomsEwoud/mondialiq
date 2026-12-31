@@ -76,7 +76,7 @@ test('recent local data is reused before freshness markers exist', function (str
     if ($dataset === 'odds') {
         app(FixtureOddsService::class)->storeFixtureOdds([marketOdds(100)], $fixture->id);
     } else {
-        app(PredictionService::class)->storeApiPrediction([marketPrediction()], $fixture->id);
+        app(PredictionService::class)->storeApiPrediction([marketPrediction()], $fixture->id, now()->toIso8601String(), $fixture);
     }
     Http::fake();
     $this->artisan('app:add-'.$dataset)->assertSuccessful();
@@ -346,4 +346,31 @@ test('a complete due matchday replaces ten fixture requests with one odds reques
     foreach ($fixtures as $fixture) {
         expect($fixture->fixtureOdds()->count())->toBe(1);
     }
+});
+
+test('odds switches to two individual calls after a three page matchday', function () {
+    marketFixture(100, 36);
+    marketFixture(101, 37);
+    Http::fake(function ($request) {
+        if (isset($request['fixture'])) {
+            return Http::response(['response' => [marketOdds($request['fixture'])]]);
+        }
+
+        return Http::response(['response' => [marketOdds(99 + $request['page'])], 'paging' => ['total' => 3]]);
+    });
+    $this->artisan('app:add-odds')->assertSuccessful();
+    Http::assertSentCount(3);
+    $this->travel(7)->hours();
+    $this->artisan('app:add-odds')->assertSuccessful();
+    Http::assertSentCount(5);
+    expect(Http::recorded(fn ($request) => isset($request['fixture'])))->toHaveCount(2);
+});
+
+test('missing observation time cannot replace a provider prediction', function () {
+    $fixture = marketFixture();
+    $service = app(PredictionService::class);
+    $service->storeApiPrediction([marketPrediction()], $fixture->id, now()->toIso8601String(), $fixture);
+    $service->storeApiPrediction([['predictions' => ['advice' => 'Away']]], $fixture->id, null, $fixture);
+    expect($fixture->apiPrediction->advice)->toBe('Home')
+        ->and(DB::table('football_snapshots')->count())->toBe(1);
 });

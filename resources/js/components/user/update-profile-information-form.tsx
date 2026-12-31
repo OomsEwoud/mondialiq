@@ -31,6 +31,8 @@ export default function UpdateProfileInformationForm({
         <>
             <Form
                 {...UpdateAccountController.form()}
+                resetOnSuccess={['current_password']}
+                resetOnError={['current_password']}
                 options={{ preserveScroll: true }}
                 encType="multipart/form-data"
                 className="space-y-7"
@@ -99,6 +101,19 @@ export default function UpdateProfileInformationForm({
                                         autoComplete="email"
                                     />
                                     <InputError message={errors.email} />
+                                    <Label htmlFor="email-password">
+                                        Huidig wachtwoord bij wijziging van
+                                        e-mailadres
+                                    </Label>
+                                    <Input
+                                        type="password"
+                                        id="email-password"
+                                        autoComplete="current-password"
+                                        name="current_password"
+                                    />
+                                    <InputError
+                                        message={errors.current_password}
+                                    />
                                 </div>
                             )}
                             {needsEmailVerification && (

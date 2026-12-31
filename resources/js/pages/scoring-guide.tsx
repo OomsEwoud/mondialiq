@@ -50,9 +50,10 @@ const scoringRules = [
 ];
 
 const fairnessPoints = [
+    'A correct outcome alone earns 8 points by default. Enter both scores or leave both blank. Group rules may differ.',
     'Exact score always wins the full 20 points.',
     'If the score is not exact, partial points reward close predictions.',
-    'Confidence is saved, but does not multiply your score.',
+    'An eligible group boost adds the configured bonus for a correct outcome when the confidence threshold is met.',
 ];
 
 const validationPoints = [
@@ -120,7 +121,7 @@ export default function ScoringGuide() {
                         Max 20 points
                     </span>
                     <span className="rounded-full border border-border/50 bg-muted/60 px-3 py-1 text-xs font-semibold text-muted-foreground">
-                        Confidence does not affect points
+                        Confidence can unlock group boosts
                     </span>
                 </div>
             </section>

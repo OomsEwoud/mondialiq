@@ -1,49 +1,45 @@
-name: linter
-
-on:
-  push:
-    branches:
-      - develop
-      - main
-      - master
-      - workos
-  pull_request:
-    branches:
-      - develop
-      - main
-      - master
-      - workos
-
+name: Quality
+on: [push, pull_request]
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  quality:
+  checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-
-      - name: Install Dependencies
-        run: |
-          composer install -q --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
-          npm install
-
-      - name: Run Pint
-        run: composer lint
-
-      - name: Format Frontend
-        run: npm run format
-
-      - name: Lint Frontend
-        run: npm run lint
-
-      # - name: Commit Changes
-      #   uses: stefanzweifel/git-auto-commit-action@v7
-      #   with:
-      #     commit_message: fix code style
-      #     commit_options: '--no-verify'
+          coverage: none
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: composer validate --strict
+      - run: composer install --prefer-dist --no-interaction
+      - run: npm ci
+      - run: php artisan wayfinder:generate --with-form --no-interaction
+      - run: composer run lint:check
+      - run: npm run types:check
+      - run: npm run lint:check
+      - run: npm run format:check
+      - run: npm run build
+      - run: git diff --exit-code
+      - run: composer audit --locked
+      - run: npm audit --audit-level=high
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install -r ml/requirements-dev.txt
+      - run: python -m pytest -q ml/tests
+      - run: pip install pip-audit && pip-audit -r ml/requirements-dev.txt

@@ -25,6 +25,10 @@ class CompetitionSyncService
     public function fixtures(): void
     {
         foreach (CompetitionConfig::configured() as $competition) {
+            $last = Cache::get('football:calendar-checked:'.$competition->key());
+            if (! DataSettings::due($competition, 'calendar', $last)) {
+                continue;
+            }
             $lock = Cache::lock('football:calendar:'.$competition->key(), 120);
             if (! $lock->get()) {
                 continue;
@@ -37,6 +41,7 @@ class CompetitionSyncService
                 $data = $initial
                     ? $this->api->getFixtures($competition->leagueId, $competition->season)
                     : $this->api->getFixturesInWindow($competition->leagueId, $competition->season, now('Europe/Brussels')->subDays(3)->toDateString(), now('Europe/Brussels')->addDays(14)->toDateString());
+                $this->checkCalendar($competition, $data);
                 $stored = $this->fixtures->storeFixtures($data);
                 if ($initial && $data !== [] && ($stored['imported'] > 0 || $competition->constrain(Fixture::query())->exists())) {
                     Cache::put($key, true, now()->addDays((int) config('football_sync.calendar_full_refresh_days', 7)));
@@ -58,12 +63,30 @@ class CompetitionSyncService
                         $data = app(FootballApiContext::class)->withPriority(ApiPriority::Normal, fn (): array => config('football_sync.batch_fixtures')
                             ? $this->api->getFixturesByIds($ids->map(fn ($id): int => (int) $id)->all())
                             : $this->api->getFixture((int) $ids->first()));
+                        $this->checkCalendar($competition, $data, $ids->all());
                         $this->fixtures->storeFixtures($data);
                     }
                 }
+                Cache::put('football:calendar-checked:'.$competition->key(), now()->toDateTimeString(), now()->addDays(8));
             } finally {
                 $lock->release();
             }
+        }
+    }
+
+    private function checkCalendar(CompetitionConfig $pair, array $data, ?array $expected = null): void
+    {
+        $seen = [];
+        foreach ($data as $row) {
+            $id = data_get($row, 'fixture.id');
+            if (! is_int($id) || $id <= 0 || isset($seen[$id]) || ($expected !== null && ! in_array($id, $expected, true))
+                || (int) data_get($row, 'league.id') !== $pair->leagueId || (int) data_get($row, 'league.season') !== $pair->season) {
+                throw new \RuntimeException('Unexpected fixture or competition in calendar response.');
+            }
+            $seen[$id] = true;
+        }
+        if ($expected !== null && array_diff($expected, array_keys($seen))) {
+            throw new \RuntimeException('Incomplete fixture recovery response.');
         }
     }
 
@@ -132,7 +155,8 @@ class CompetitionSyncService
         } elseif (($state['empty'] ?? false)) {
             $hours = $active ? 24 : 168;
         }
-        $due = ($state['retry_at'] ?? 0) <= now('UTC')->timestamp
+        $hours = max($hours, (int) ceil((DataSettings::get()['intervals']['standings'] ?? 0) / 60));
+        $due = DataSettings::enabled($competition, 'standings') && ($state['retry_at'] ?? 0) <= now('UTC')->timestamp
             && (! isset($state['checked_at']) || $state['checked_at'] <= now('UTC')->subHours($hours)->timestamp);
         $oldActive = $fixtures->contains(fn (Fixture $fixture): bool => $fixture->match_date->format('Y-m-d H:i:s') >= now('Europe/Brussels')->subDay()->format('Y-m-d H:i:s')
             && $fixture->match_date->format('Y-m-d H:i:s') <= now('Europe/Brussels')->addDay()->format('Y-m-d H:i:s'));

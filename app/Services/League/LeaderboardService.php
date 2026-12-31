@@ -81,7 +81,7 @@ class LeaderboardService
             'name' => $user->name,
             'avatar' => $user->avatarUrl(),
             'predictionsCount' => $user->predictions_count,
-            'totalPoints' => $user->predictions_sum_points ?? 0,
+            'totalPoints' => (int) ($user->predictions_sum_points ?? 0),
             'isSystemUser' => $user->is_system_user,
             'showOnLeaderboards' => $user->preference?->show_on_leaderboards ?? true,
             'predictionsArePublic' => $user->predictionsArePublic(),
@@ -125,7 +125,7 @@ class LeaderboardService
             'isActive' => $scoreboard->is_active,
             'userRank' => $currentUserEntry?->rank,
             'leaderName' => $leader?->name,
-            'points' => $currentUserEntry?->predictions_sum_points ?? 0,
+            'points' => (int) ($currentUserEntry?->predictions_sum_points ?? 0),
             'predictionsCount' => $currentUserEntry?->predictions_count ?? 0,
             'href' => route('leagues.show', $scoreboard),
             'settingsHref' => $scoreboard->owner_id === $user->id

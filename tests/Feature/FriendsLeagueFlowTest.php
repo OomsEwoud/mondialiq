@@ -327,6 +327,7 @@ test('a league member can view the league detail page with rankings', function (
         'code' => 'FRIENDS1',
     ]);
 
+    $league->forceFill(['ranking_version' => 1])->save();
     $league->users()->attach([
         $currentUser->id,
         $leader->id,

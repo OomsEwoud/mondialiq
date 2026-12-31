@@ -7,6 +7,7 @@ use App\Models\Standing;
 use App\Models\Team;
 use App\Services\Fixture\FixtureService;
 use App\Services\Football\CompetitionConfig;
+use App\Services\Football\CompetitionSyncService;
 use App\Services\Standing\StandingService;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -128,10 +129,31 @@ test('routine calendar refresh uses a date window after a complete initial impor
     $fixtureService = Mockery::mock(FixtureService::class);
     $fixtureService->shouldReceive('storeFixtures')->twice()->andReturn(['imported' => 1]);
     app()->instance(FixtureService::class, $fixtureService);
-    Http::fake(['*' => Http::response(['response' => [['fixture' => ['id' => 123]]]])]);
+    Http::fake(['*' => Http::response(['response' => [['fixture' => ['id' => 123], 'league' => ['id' => 39, 'season' => 2026]]]])]);
     $this->artisan('football:sync fixtures')->assertSuccessful();
     $this->travel(1)->days();
     $this->artisan('football:sync fixtures')->assertSuccessful();
     Http::assertSentCount(2);
     Http::assertSent(fn ($request) => $request['league'] === 39 && isset($request['from'], $request['to']));
+});
+
+test('calendar rejects a different provider season before any fixture write', function () {
+    config(['api-football.competitions' => '39:2026']);
+    Http::fake(['*' => Http::response(['response' => [['fixture' => ['id' => 123], 'league' => ['id' => 39, 'season' => 2024]]]])]);
+    expect(fn () => app(CompetitionSyncService::class)->fixtures())->toThrow(RuntimeException::class, 'Unexpected fixture');
+    expect(Fixture::count())->toBe(0);
+});
+
+test('a partial calendar recovery keeps postponed matches untouched and reports failure', function () {
+    config(['api-football.competitions' => '39:2026', 'football_sync.batch_fixtures' => true]);
+    $league = League::create(['external_id' => 39, 'name' => 'Premier League', 'type' => 'League']);
+    foreach ([123, 124] as $id) {
+        competitionTestFixture(['external_id' => $id, 'league_id' => $league->id, 'season' => 2026, 'status_short' => 'PST']);
+    }
+    cache()->put('football:calendar-imported:v2:39:2026', true, 600);
+    Http::fake(fn ($request) => Http::response(['response' => isset($request['ids']) ? [
+        ['fixture' => ['id' => 123], 'league' => ['id' => 39, 'season' => 2026]],
+    ] : []]));
+    expect(fn () => app(CompetitionSyncService::class)->fixtures())->toThrow(RuntimeException::class, 'Incomplete fixture recovery');
+    expect(Fixture::where('status_short', 'PST')->count())->toBe(2);
 });

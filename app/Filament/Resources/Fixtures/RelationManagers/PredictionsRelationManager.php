@@ -22,7 +22,7 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Arr;
 
 class PredictionsRelationManager extends RelationManager
 {
@@ -44,12 +44,12 @@ class PredictionsRelationManager extends RelationManager
 
     protected function canEdit(Model $record): bool
     {
-        return FixtureResource::userCanManageFixtures();
+        return FixtureResource::userCanManageFixtures() && $record->source !== PredictionTypes::Ai && ! $record->hasAwardedPoints() && $this->getOwnerRecord()->acceptsPredictions();
     }
 
     protected function canDelete(Model $record): bool
     {
-        return FixtureResource::userIsSuperAdmin();
+        return FixtureResource::userIsSuperAdmin() && $this->canEdit($record);
     }
 
     protected function canDeleteAny(): bool
@@ -66,7 +66,8 @@ class PredictionsRelationManager extends RelationManager
                     ->columns(3)
                     ->schema([
                         Select::make('source')
-                            ->options(self::sourceOptions())
+                            ->options(Arr::except(self::sourceOptions(), [PredictionTypes::Ai->value]))
+                            ->notIn([PredictionTypes::Ai->value])
                             ->required()
                             ->disabled(fn (): bool => ! FixtureResource::userIsSuperAdmin()),
 
@@ -148,12 +149,12 @@ class PredictionsRelationManager extends RelationManager
                         TextInput::make('points')
                             ->numeric()
                             ->minValue(0)
-                            ->disabled(fn (): bool => ! FixtureResource::userIsSuperAdmin()),
+                            ->disabled()->dehydrated(false),
 
                         DateTimePicker::make('points_awarded_at')
                             ->label('Points awarded at')
                             ->seconds(false)
-                            ->disabled(fn (): bool => ! FixtureResource::userIsSuperAdmin()),
+                            ->disabled()->dehydrated(false),
                     ]),
             ]);
     }
@@ -214,11 +215,11 @@ class PredictionsRelationManager extends RelationManager
             ])
             ->headerActions([
                 CreateAction::make()
-                    ->visible(fn (): bool => FixtureResource::userIsSuperAdmin()),
+                    ->visible(fn (): bool => $this->canCreate() && $this->getOwnerRecord()->acceptsPredictions()),
             ])
             ->recordActions([
                 EditAction::make()
-                    ->visible(fn () => Auth::user()?->hasAnyRole(['admin', 'super_admin']))
+                    ->visible(fn (Model $record): bool => $this->canEdit($record))
                     ->using(function (Model $record, array $data): Model {
                         if (! FixtureResource::userIsSuperAdmin()) {
                             unset(
@@ -244,11 +245,11 @@ class PredictionsRelationManager extends RelationManager
                     }),
 
                 DeleteAction::make()
-                    ->visible(fn (): bool => FixtureResource::userIsSuperAdmin()),
+                    ->visible(fn (Model $record): bool => $this->canDelete($record)),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
-                    DeleteBulkAction::make()
+                    DeleteBulkAction::make()->authorizeIndividualRecords(fn (Model $record): bool => $this->canDelete($record))
                         ->visible(fn (): bool => FixtureResource::userIsSuperAdmin()),
                 ]),
             ]);

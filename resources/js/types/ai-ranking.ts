@@ -43,6 +43,18 @@ export interface RecentPrediction {
 }
 
 export interface AiPerformancePageProps {
+    modelPerformance: {
+        model: string;
+        competition: string;
+        season: number;
+        n: number;
+        accuracy: number;
+        exact: number;
+        brier: number;
+        logLoss: number;
+        mae: number;
+        ece: number;
+    }[];
     summary: PerformanceMetrics;
     periodPerformance: {
         days: number;

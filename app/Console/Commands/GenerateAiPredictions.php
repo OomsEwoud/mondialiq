@@ -22,8 +22,8 @@ class GenerateAiPredictions extends Command
     {
         $fixtures = Fixture::query()
             ->whereNotNull('external_id')
-            ->where('match_date', '>=', now())
-            ->where('match_date', '<=', now()->addDays((int) $this->option('days')))
+            ->notStarted()->where('match_date', '>', now('Europe/Brussels'))
+            ->where('match_date', '<=', now('Europe/Brussels')->addDays((int) $this->option('days')))
             ->when(! $this->option('force'), function ($query): void {
                 $query->whereDoesntHave('aiPrediction');
             })
@@ -31,7 +31,15 @@ class GenerateAiPredictions extends Command
             ->get();
 
         foreach ($fixtures as $fixture) {
-            $this->aiPredictionService->predict($fixture);
+            if ($fixture->acceptsPredictions()) {
+                try {
+                    $this->aiPredictionService->predict($fixture);
+                } catch (\RuntimeException $exception) {
+                    if ($fixture->fresh()?->acceptsPredictions()) {
+                        throw $exception;
+                    }
+                }
+            }
         }
     }
 }

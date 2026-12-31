@@ -2,7 +2,6 @@
 
 namespace App\Services\MachineLearning;
 
-use App\Models\Fixture;
 use App\Models\League;
 use App\Models\MlImportBatch;
 use App\Services\Apis\ApiPriority;
@@ -28,6 +27,7 @@ class HistoricalDataImporter
         private readonly FootballApiContext $context,
         private readonly FixtureService $fixtures,
         private readonly HistoricalFixtureContract $contract,
+        private readonly HistoricalManifest $manifest,
         private readonly LeagueService $leagues,
     ) {}
 
@@ -40,11 +40,12 @@ class HistoricalDataImporter
         return MlImportBatch::query()->where('provider_league_id', $competition->leagueId)->where('season', $competition->season)->latest('id')->first();
     }
 
-    public function run(CompetitionConfig $competition, bool $force = false): array
+    public function run(CompetitionConfig $competition, bool $force = false, ?callable $continue = null): array
     {
         if (! Schema::hasTable('ml_import_batches')) {
             throw new RuntimeException('Run php artisan migrate before importing historical ML data.');
         }
+        $this->manifest->assertOffline($competition);
         $lock = Cache::lock('football:calendar:'.$competition->key(), 3600);
         if (! $lock->get()) {
             return ['status' => 'locked'];
@@ -52,10 +53,7 @@ class HistoricalDataImporter
         try {
             $batch = $this->latest($competition);
             if ($batch?->completed_at && ! $force) {
-                $expected = array_column(array_column($batch->payload, 'fixture'), 'id');
-                if ($competition->constrain(Fixture::query())->whereIn('external_id', $expected)->count() !== count($expected)) {
-                    throw new RuntimeException('Local fixtures missing from imported snapshot; inspect audit and use --force to restore safely.');
-                }
+                $this->manifest->verifiedIds($competition, $batch);
 
                 return ['status' => 'already_imported', 'batch_id' => $batch->id];
             }
@@ -77,10 +75,15 @@ class HistoricalDataImporter
                 }
                 $payload = $this->contract->validate($this->context->withPriority(ApiPriority::Background,
                     fn (): array => $this->api->getHistoricalFixtures($competition->leagueId, $competition->season)), $competition);
-                $batch = MlImportBatch::query()->create([
-                    'provider_league_id' => $competition->leagueId, 'season' => $competition->season,
-                    'payload' => $payload, 'payload_sha256' => $this->contract->checksum($payload), 'fetched_at' => now('UTC'),
-                ]);
+                $batch = DB::transaction(function () use ($competition, $payload) {
+                    DB::table('football_settings')->where('id', 1)->lockForUpdate()->first();
+                    $this->manifest->assertOffline($competition);
+
+                    return MlImportBatch::query()->create([
+                        'provider_league_id' => $competition->leagueId, 'season' => $competition->season,
+                        'payload' => $payload, 'payload_sha256' => $this->contract->checksum($payload), 'fetched_at' => now('UTC'),
+                    ]);
+                });
             }
             $payload = $batch->payload;
             if (! hash_equals($batch->payload_sha256, $this->contract->checksum($payload))) {
@@ -88,10 +91,13 @@ class HistoricalDataImporter
             }
             $this->contract->validate($payload, $competition);
             foreach (array_slice($payload, $batch->next_index, null, true) as $index => $row) {
+                if ($continue && ! $continue($index, count($payload))) {
+                    return ['status' => 'paused'];
+                }
                 DB::transaction(function () use ($row, $batch, $index): void {
                     // Existing scheduler stores Brussels wall time; keep the shared storage convention.
                     $row['fixture']['date'] = CarbonImmutable::parse($row['fixture']['date'])->setTimezone('Europe/Brussels')->toIso8601String();
-                    $row['goals'] = $row['score']['fulltime'];
+                    $row['goals'] = $row['score']['fulltime'] ?? ['home' => null, 'away' => null];
                     $stats = $this->fixtures->storeFixtures([$row], protectHistoricalResults: true);
                     if ($stats['imported'] + $stats['skipped'] !== 1) {
                         throw new RuntimeException('Historical fixture was not stored.');
@@ -99,7 +105,15 @@ class HistoricalDataImporter
                     $batch->update(['next_index' => $index + 1]);
                 });
             }
-            $batch->update(['completed_at' => now('UTC')]);
+            if ($continue) {
+                $continue(count($payload), count($payload));
+            }
+            DB::transaction(function () use ($batch, $competition): void {
+                $batch->refresh();
+                $batch->completed_at = now('UTC');
+                $this->manifest->verifiedIds($competition, $batch);
+                $batch->save();
+            });
 
             return ['status' => 'imported', 'batch_id' => $batch->id, 'fixtures' => count($payload), 'payload_sha256' => $batch->payload_sha256];
         } catch (FootballApiBudgetExceeded) {

@@ -43,14 +43,14 @@ export default function MatchAnalysisSection() {
                         <div className="flex items-center justify-between gap-4 border-b border-border-subtle pb-6">
                             <div>
                                 <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-text-muted uppercase">
-                                    Premier League · Analyse
+                                    Voorbeeld · fictieve cijfers
                                 </span>
                                 <h3 className="mt-2 text-xl font-bold text-foreground sm:text-2xl">
                                     Arsenal — Liverpool
                                 </h3>
                             </div>
                             <span className="rounded-full border border-primary/25 bg-brand-subtle px-3 py-1.5 text-xs font-semibold text-positive">
-                                68% confidence
+                                48% thuiswinst
                             </span>
                         </div>
                         <div className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4">

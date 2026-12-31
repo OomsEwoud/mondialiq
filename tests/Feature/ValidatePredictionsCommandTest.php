@@ -97,7 +97,7 @@ test('it is idempotent when the command runs more than once', function () {
         ->and($prediction->points_awarded_at?->toDateTimeString())->toBe($firstPointsAwardedAt);
 });
 
-test('it marks scoreless predictions as awarded with zero points', function () {
+test('it awards a correct outcome without a score', function () {
     Carbon::setTestNow('2026-06-12 22:00:00');
 
     [$fixture, $homeTeam] = createValidationFixture([
@@ -115,12 +115,12 @@ test('it marks scoreless predictions as awarded with zero points', function () {
     ]);
 
     $this->artisan('predictions:validate')
-        ->expectsOutput("Fixture {$fixture->id}: 0 predictions gevalideerd, 1 overgeslagen.")
-        ->expectsOutput('0 predictions gevalideerd.')
-        ->expectsOutput('1 predictions overgeslagen.')
+        ->expectsOutput("Fixture {$fixture->id}: 1 predictions gevalideerd, 0 overgeslagen.")
+        ->expectsOutput('1 predictions gevalideerd.')
+        ->expectsOutput('0 predictions overgeslagen.')
         ->assertSuccessful();
 
-    expect($prediction->refresh()->points)->toBe(0)
+    expect($prediction->refresh()->points)->toBe(8)
         ->and($prediction->points_awarded_at?->toDateTimeString())->toBe('2026-06-12 22:00:00');
 });
 

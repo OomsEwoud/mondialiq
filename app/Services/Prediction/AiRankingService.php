@@ -30,6 +30,7 @@ class AiRankingService
     {
         $now = CarbonImmutable::now('UTC');
         $cutoff = $filters['period'] === 'all' ? null : $now->subDays(self::PERIOD_DAYS[$filters['period']]);
+        $models = new LiveModelMetrics;
         $summary = $this->emptyStats();
         $competitions = $teams = $confidenceGroups = $types = [];
         $periods = [7 => ['current' => $this->emptyStats(), 'previous' => $this->emptyStats()], 30 => ['current' => $this->emptyStats(), 'previous' => $this->emptyStats()]];
@@ -82,6 +83,9 @@ class AiRankingService
                 continue;
             }
 
+            if ($result !== null) {
+                $models->observe($prediction);
+            }
             $this->add($summary, $result, $filters['predictionType']);
             $competitions[$prediction->league_id] ??= $this->emptyStats();
             $this->add($competitions[$prediction->league_id], $result, $filters['predictionType']);
@@ -110,6 +114,7 @@ class AiRankingService
         })->orderBy('name')->get(['id', 'name']);
 
         return [
+            'modelPerformance' => $models->report(),
             'summary' => $this->metrics($summary),
             'periodPerformance' => collect($periods)->map(fn (array $stats, int $days): array => [
                 'days' => $days, 'current' => $this->metrics($stats['current']), 'previous' => $this->metrics($stats['previous']),
@@ -136,11 +141,12 @@ class AiRankingService
             ->join('teams as away_team', 'away_team.id', '=', 'fixtures.away_team_id')
             ->join('leagues', 'leagues.id', '=', 'fixtures.league_id')
             ->where('predictions.source', PredictionTypes::Ai->value)
-            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('predictions as newer')
-                ->whereColumn('newer.fixture_id', 'predictions.fixture_id')
-                ->whereColumn('newer.id', '>', 'predictions.id')
-                ->where('newer.source', PredictionTypes::Ai->value)
-                ->where(fn ($query) => $query->whereNull('newer.visibility')->orWhere('newer.visibility', 'public')))
+            ->where(fn ($q) => $q->whereNull('fixtures.external_id')->orWhereNotBetween('fixtures.external_id', [99000000, 99000999]))
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('predictions as earlier')
+                ->whereColumn('earlier.fixture_id', 'predictions.fixture_id')
+                ->whereColumn('earlier.id', '<', 'predictions.id')
+                ->where('earlier.source', PredictionTypes::Ai->value)
+                ->where(fn ($query) => $query->whereNull('earlier.visibility')->orWhere('earlier.visibility', 'public')))
             ->where(fn ($query) => $query->whereNull('predictions.visibility')->orWhere('predictions.visibility', 'public'))
             ->where('fixtures.match_date', '<=', $now->setTimezone('Europe/Brussels')->toDateTimeString())
             ->when($scanStart !== null, fn ($query) => $query->where('fixtures.match_date', '>=', $scanStart->setTimezone('Europe/Brussels')->toDateTimeString()))
@@ -148,8 +154,8 @@ class AiRankingService
             ->when($filters['team'], fn ($query) => $query->where(fn ($query) => $query->where('fixtures.home_team_id', $filters['team'])->orWhere('fixtures.away_team_id', $filters['team'])))
             ->select([
                 'predictions.id', 'predictions.fixture_id', 'predictions.winner_id', 'predictions.home_goals', 'predictions.away_goals',
-                'predictions.advice', 'predictions.confidence', 'predictions.created_at',
-                'fixtures.league_id', 'fixtures.match_date', 'fixtures.status_short', 'fixtures.status_long',
+                'predictions.advice', 'predictions.confidence', 'predictions.home_chance', 'predictions.draw_chance', 'predictions.away_chance', 'predictions.created_at', 'predictions.ai_publication',
+                'fixtures.season', 'fixtures.league_id', 'fixtures.match_date', 'fixtures.status_short', 'fixtures.status_long',
                 'fixtures.home_team_id', 'fixtures.away_team_id', 'fixtures.fulltime_home_goals', 'fixtures.fulltime_away_goals',
                 'home_team.name as home_team_name', 'away_team.name as away_team_name', 'leagues.name as league_name',
             ])->orderBy('fixtures.match_date')->orderBy('predictions.id');
@@ -171,10 +177,14 @@ class AiRankingService
 
     private function result(stdClass $prediction, ?string $outcome, bool $hasScore): ?array
     {
-        $finished = in_array($prediction->status_short, Fixture::FINISHED_STATUS_SHORTS, true) || str_contains($prediction->status_long ?? '', 'Finished');
-        if (! $finished || $prediction->fulltime_home_goals === null || $prediction->fulltime_away_goals === null
-            || $prediction->created_at === null
-            || CarbonImmutable::parse($prediction->created_at, 'UTC')->greaterThanOrEqualTo(CarbonImmutable::parse($prediction->match_date, 'Europe/Brussels'))) {
+        $publication = json_decode($prediction->ai_publication ?? 'null', true);
+        $kickoff = CarbonImmutable::parse($prediction->match_date, 'Europe/Brussels')->toIso8601String();
+        if (($publication['source'] ?? null) === 'local' && (($publication['league_id'] ?? null) !== $prediction->league_id || ($publication['season'] ?? null) !== $prediction->season)) {
+            return null;
+        }
+        if (! AiPublication::matches($prediction, $publication, $kickoff, [$prediction->home_team_id, $prediction->away_team_id])
+            || ! in_array($prediction->status_short, Fixture::FINISHED_STATUS_SHORTS, true)
+            || $prediction->fulltime_home_goals === null || $prediction->fulltime_away_goals === null) {
             return null;
         }
 

@@ -10,7 +10,7 @@ trait InteractsWithFootballApiConfig
     protected function footballApiConfig(): ?array
     {
         try {
-            $competition = CompetitionConfig::configured()[0];
+            $competition = CompetitionConfig::configured()[0] ?? throw new InvalidArgumentException('Geen actieve competitie.');
         } catch (InvalidArgumentException $exception) {
             $this->error($exception->getMessage());
 

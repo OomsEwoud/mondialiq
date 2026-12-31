@@ -26,6 +26,9 @@ class PrematchSyncService
 
     public function plan(string $dataset, int $days = 14, bool $includeRecent = false): array
     {
+        if (! (DataSettings::get()['intervals'][$dataset] ?? 1)) {
+            return ['candidates' => 0, 'eligible' => 0, 'due' => 0, 'status_skipped' => 0, 'freshness_skipped' => 0, 'requests' => 0, 'old_requests' => 0, 'groups' => []];
+        }
         $fixtures = Fixture::query()->forConfiguredCompetition()->whereNotNull('external_id')
             ->whereBetween('match_date', [now('Europe/Brussels')->subDays($includeRecent ? 7 : 0), now('Europe/Brussels')->addDays(max(1, $days))])
             ->with('league:id,external_id', 'apiPrediction:id,fixture_id,updated_at')
@@ -35,7 +38,8 @@ class PrematchSyncService
         $groups = [];
         foreach ($fixtures->groupBy(fn (Fixture $fixture): string => $this->groupKey($fixture)) as $group) {
             $selected = $group->whereIn('id', $due->modelKeys());
-            if ($dataset === 'odds' && $selected->count() >= 2 && $selected->count() === $group->count()) {
+            if ($dataset === 'odds' && $selected->count() >= 2 && $selected->count() === $group->count()
+                && Cache::get('football:odds-pages:'.$this->groupKey($group->first()), 1) <= $selected->count()) {
                 $groups[] = $selected;
             } else {
                 foreach ($selected as $fixture) {
@@ -82,6 +86,7 @@ class PrematchSyncService
                     && $locked->map(fn (Fixture $fixture): string => $this->groupKey($fixture))->unique()->count() === 1) {
                     $first = $locked->first();
                     $data = $this->api->getCompetitionOdds($first->league->external_id, $first->season, $this->kickoff($first)->utc()->toDateString());
+                    Cache::put('football:odds-pages:'.$this->groupKey($first), $this->api->pages(), now()->addDays(7));
                     $byFixture = collect($data)->groupBy('fixture.id');
                     foreach ($locked as $fixture) {
                         try {
@@ -126,11 +131,17 @@ class PrematchSyncService
 
     public function due(string $dataset, Fixture $fixture): bool
     {
+        if (! DataSettings::enabled(DataSettings::pair($fixture), $dataset)) {
+            return false;
+        }
         $state = Cache::get($this->key($dataset, $fixture));
         if ($state !== null && ($state['kickoff'] ?? null) !== $fixture->kickoffAt()) {
             return true;
         }
         $band = $this->band($fixture);
+        if ($dataset === 'predictions' && $band === 'near' && $this->kickoff($fixture)->lte(now()->addHours(24)->addMinutes(15)) && $this->kickoff($fixture)->gt(now()->addHours(23)->addMinutes(45)) && $this->budget->status() === 'HEALTHY' && ($state['checked_at'] ?? 0) < now()->subMinutes((int) (DataSettings::get()['intervals']['predictions'] ?? 60))->timestamp && empty($state['failures']) && empty($state['empty_attempts'])) {
+            return true;
+        }
         if ($state !== null && ($state['band'] ?? null) === $band) {
             if (($state['empty_attempts'] ?? 0) >= 3 || ($state['failures'] ?? 0) >= 3) {
                 return false;
@@ -139,7 +150,7 @@ class PrematchSyncService
                 return false;
             }
         }
-        $hours = $this->hours($dataset, $band);
+        $hours = max($this->hours($dataset, $band), (int) ceil((DataSettings::get()['intervals'][$dataset] ?? 0) / 60));
         if (($state['empty_attempts'] ?? 0) > 0 && ($state['band'] ?? null) === $band) {
             $hours = max($hours, 12);
         }
@@ -207,7 +218,7 @@ class PrematchSyncService
         } else {
             $empty = ! is_array(data_get($data, '0.predictions')) || data_get($data, '0.predictions') === [];
             if (! $empty) {
-                $this->predictions->storeApiPrediction($data, $fixture->id);
+                $this->predictions->storeApiPrediction($data, $fixture->id, $this->api->fetchedAt(), $fixture);
                 $result['stored']++;
             }
         }

@@ -190,8 +190,12 @@ Het volledige bestand verandert bij een nieuw exporttijdstip. De bestaande Pytho
 onderling uitwisselbaar. Provenance is metadata, geen predictor of historische
 beschikbaarheidsclaim. De bronpayload bewaart per fixture status en provider-ID.
 
-Export leest alle lokale fixtures, zodat warmup niet per ongeluk verdwijnt. Niet-FT
-en demodata kunnen in de export staan; de ML-lezer/targetselectie blijft ze scheiden.
+De algemene export sluit paren met een importbatch uit, ook bij een afgebroken import.
+Selecteer voor een archiefexport ieder paar expliciet. Voeg bijvoorbeeld `--historical=39:2021` toe als opwarmseizoen bij 2022.
+Het zichtbare seizoen en actieve synchronisatieparen zijn uitgesloten. De laatste batch per paar moet volledig verwerkt zijn.
+De controle vergelijkt checksum, teams, aftrap, status en scores. Het manifest vermeldt lokale fixture-ID’s per batch,
+het aantal uitsluitingen en de selectiereden. Volledigheid van het bronschema blijft onbekend.
+Een afwijking vereist onderzoek voordat je de import hervat. Ook een geforceerde import vervangt geen conflicterende eindstand.
 Exports en modellen blijven privé/Git-ignored. Maak exports op een stabiele database.
 
 ## Lokale audit en verwachte calls
@@ -223,7 +227,7 @@ php artisan ml:data plan --league=39 --season=2022
 php artisan ml:data import --league=39 --season=2022 --dry-run
 php artisan ml:data import --league=39 --season=2022
 php artisan ml:data audit --league=39 --season=2022
-php artisan ml:export --kickoff-timezone=Europe/Brussels
+php artisan ml:export --kickoff-timezone=Europe/Brussels --historical=39:2022
 $export = (Get-ChildItem 'storage/app/private/ml/fixtures-*.jsonl' | Sort-Object Name | Select-Object -Last 1).FullName
 ml/.venv/Scripts/python -m ml.coverage $export --feature-config ml/feature-config.example.json --target-season 2022
 $run = 'ml/artifacts/evaluations/historical-' + (Get-Date -Format 'yyyyMMdd-HHmmss')

@@ -39,6 +39,16 @@ Review `php artisan ml:data plan --league=39 --season=2022` first. Run
 `php artisan migrate` before the first import to create its provenance/checkpoint
 table. Imports never start model training. No historical import is scheduled.
 
+### P0 release requirements
+
+Run `php artisan migrate` before activating the new code and restart workers after deployment.
+Use a real transactional mail transport for verification and account deletion. Direct log delivery is blocked for deletion codes.
+Run `php artisan predictions:compare-rankings` to compare group positions with fixed points, optionally adding `--board=ID`.
+Existing groups keep ranking version 1. No historical rescore is part of the migration.
+General ML exports exclude pairs reserved by import batches. For audited archive exports use
+`php artisan ml:export --kickoff-timezone=Europe/Brussels --historical=39:2022`.
+Repeat the selection for each completed warmup season. See the [P0 rollout checklist](docs/projectaudit-en-roadmap.md#p0-uitvoering-en-vrijgave).
+
 ## Tech Stack
 
 - PHP 8.5
@@ -281,7 +291,7 @@ the same windows. Cancelled/postponed and started fixtures are excluded from
 automatic prematch refresh; a confirmed new kickoff can become due again.
 Complete due odds matchdays share a paginated league/season/UTC-date query.
 Standings refresh around actual matches/results, with daily active and weekly
-inactive safety checks. The scheduler frequencies themselves remain unchanged.
+inactive safety checks. Provider predictions are enabled by default and checked every 15 minutes. Odds are opt-in. See the [Football Data Center](docs/football-data-center.md) for the database migration, worker, quota and pre-kickoff comparison rules.
 
 Preview these datasets without requests or marker changes:
 
@@ -340,6 +350,18 @@ php artisan app:add-standings
 php artisan app:add-predictions
 php artisan predictions:validate
 ```
+
+## Local forecasting and release
+
+Use one verified league and season for the pilot. Set `API_FOOTBALL_COMPETITIONS` explicitly and keep archive pairs separate. The scheduler now runs `predictions:publish-local` every 15 minutes. No OpenAI key or Python server is needed for publication. Provider predictions run independently. Enable optional odds in the Data Center or use `API_FOOTBALL_MARKET_SYNC_ENABLED=true` before the first configuration save. Leave `ATBOUND_SITE_ID` unset for the pilot.
+
+```bash
+php artisan schedule:list
+php artisan predictions:publish-local --dry-run
+php artisan football:health
+```
+
+The health check is local and returns a nonzero exit code for missing evidence or stale data. A cold environment is expected to fail. Check the [release dossier](docs/lancering.md) before migration, deployment or rollback. Never package a development `public/hot` file.
 
 ## Frontend Commands
 

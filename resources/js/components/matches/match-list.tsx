@@ -1,8 +1,6 @@
 import MatchRow from '@/components/matches/match-row';
-import { useLiveFixturesPolling } from '@/hooks/use-live-fixtures-polling';
+import { useMatchRefresh } from '@/hooks/use-match-refresh';
 import type { Match } from '@/types/match';
-import { applyLiveFixtureToMatch } from '@/utils/live-fixtures';
-import { getMatchStatusKind } from '@/utils/match-status';
 
 interface Props {
     matches: Match[];
@@ -10,18 +8,8 @@ interface Props {
 }
 
 export default function MatchList({ matches, onClear }: Props) {
-    const shouldPollLiveFixtures = matches.some(
-        (match) => getMatchStatusKind(match) === 'live',
-    );
-    const { matches: liveMatches } = useLiveFixturesPolling([], {
-        enabled: shouldPollLiveFixtures,
-    });
-    const visibleMatches = matches.map((match) =>
-        applyLiveFixtureToMatch(
-            match,
-            liveMatches.find((liveMatch) => liveMatch.id === match.id),
-        ),
-    );
+    const failed = useMatchRefresh(matches, 'fixtures');
+    const visibleMatches = matches;
 
     if (visibleMatches.length === 0) {
         return (
@@ -47,6 +35,9 @@ export default function MatchList({ matches, onClear }: Props) {
 
     return (
         <div className="space-y-6">
+            {failed && (
+                <p role="status">Bijwerken mislukt. We proberen opnieuw.</p>
+            )}
             {Array.from(groups, ([date, dayMatches]) => (
                 <section key={date} aria-labelledby={`match-date-${date}`}>
                     <h2

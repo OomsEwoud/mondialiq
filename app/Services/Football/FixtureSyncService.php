@@ -45,6 +45,7 @@ class FixtureSyncService
             'post-match' => $query->where(fn (Builder $query) => $query->readyForFinalDataSync()->orWhere(fn (Builder $query) => $query->readyForPlayerStatsSync())),
             'player-stats' => $query->readyForPlayerStatsSync()->whereNull('player_stats_synced_at'),
             default => $query->relevantForFixtureDataSync()
+                ->when($phase === 'live', fn ($q) => $q->where('match_date', '<=', now('Europe/Brussels')))
                 ->where(fn (Builder $query) => $query->whereNotIn('status_short', Fixture::FINISHED_STATUS_SHORTS)
                     ->orWhereNull('status_short')->orWhereNull('fulltime_home_goals')->orWhereNull('fulltime_away_goals'))
                 ->where('match_date', '>=', now('Europe/Brussels')->subHours(6))
@@ -55,7 +56,7 @@ class FixtureSyncService
 
     public function run(string $phase, bool $batch = true, ?int $fixtureId = null, bool $historical = false, ?array $fixtureIds = null): int
     {
-        if ($phase === 'live' && ! config('api-football.live_sync_enabled', true)) {
+        if (in_array($phase, ['live', 'legacy-live'], true) && ! config('api-football.live_sync_enabled', true)) {
             return 0;
         }
         $priority = $historical ? ApiPriority::Background : ApiPriority::forPhase($phase);
@@ -67,6 +68,7 @@ class FixtureSyncService
     private function runSelected(string $phase, bool $batch, ?int $fixtureId, bool $historical, ?array $fixtureIds, ApiPriority $priority): int
     {
         $failed = 0;
+        $settings = DataSettings::get();
         $query = $this->selection($phase, $historical)->orderBy('match_date')->orderBy('id');
         if ($fixtureId !== null) {
             $query->whereKey($fixtureId);
@@ -78,7 +80,12 @@ class FixtureSyncService
             throw new \InvalidArgumentException('Historical sync requires an explicit fixture ID.');
         }
 
-        foreach ($query->with(['homeTeam', 'awayTeam'])->limit((int) config('football_sync.max_fixtures_per_run', 100))->get()->chunk($batch ? 20 : 1) as $chunk) {
+        $games = $query->with(['homeTeam', 'awayTeam', 'league'])->lazy(100)
+            ->filter(fn (Fixture $game) => $historical || $this->isDue($game, $phase))
+            ->take((int) config('football_sync.max_fixtures_per_run', 100))->collect();
+        $live = [];
+        $useLive = $batch && ! $historical && $phase === 'live' && $games->count() > 20 && $games->every(fn ($f) => $f->isLive()) && $games->pluck('league_id')->unique()->count() <= 20 && $games->pluck('league_id')->unique()->count() > 1 && ! empty($settings['intervals']['live']) && ! $settings['intervals']['statistics'];
+        foreach ($games->chunk($batch ? 20 : 1) as $chunk) {
             if (! $this->budget->available($priority)) {
                 Log::info('football_sync.deferred', ['phase' => $phase, 'reason' => 'api_budget']);
 
@@ -98,6 +105,9 @@ class FixtureSyncService
                         continue;
                     }
                     $fixture->refresh();
+                    if (! $historical && ! $this->isDue($fixture, $phase)) {
+                        continue;
+                    }
                     $attempts[$fixture->id] = $this->recordAttempts($fixture, $phase);
                     $locked[$fixture->external_id] = $fixture;
                 }
@@ -106,8 +116,14 @@ class FixtureSyncService
                     continue;
                 }
 
+                if ($useLive && ! $live) {
+                    $useLive = false;
+                    $live = collect($this->api->getLiveLeagues($games->pluck('league.external_id')->unique()->map(fn ($id) => (int) $id)->values()->all()))->keyBy('fixture.id')->all();
+
+                }
+                $missing = array_diff(array_keys($locked), array_keys($live));
                 $payloads = $batch && $phase !== 'pre-match' && $phase !== 'player-stats'
-                    ? collect($this->api->getFixturesByIds(array_keys($locked)))->keyBy('fixture.id')->all()
+                    ? $live + ($missing ? collect($this->api->getFixturesByIds(array_values($missing)))->keyBy('fixture.id')->all() : [])
                     : [];
 
                 foreach ($locked as $externalId => $fixture) {
@@ -156,6 +172,32 @@ class FixtureSyncService
                     ->where(fn (Builder $query) => $query->whereNull('player_stats_attempted_at')->orWhere('player_stats_attempted_at', '<=', now('UTC')->subMinutes(15)))));
     }
 
+    private function isDue(Fixture $f, string $phase): bool
+    {
+        $pair = DataSettings::pair($f);
+        if (in_array($phase, ['live', 'legacy-live'], true)) {
+            if (! DataSettings::due($pair, 'live', $f->getRawOriginal('fixture_basics_synced_at'))) {
+                return false;
+            }
+            if ($this->budget->status() === 'RESERVE' && $f->isLive() && $f->fixture_basics_synced_at?->gt(now()->subMinutes(2))) {
+                return false;
+            }
+
+            return true;
+        }
+        if ($phase === 'pre-match') {
+            return DataSettings::due($pair, 'lineups', $f->getRawOriginal('lineups_synced_at'));
+        }
+        if ($phase === 'player-stats') {
+            return DataSettings::due($pair, 'players', $f->getRawOriginal('player_stats_attempted_at'));
+        }
+
+        return ($f->statistics_synced_at === null && DataSettings::due($pair, 'statistics', $f->getRawOriginal('final_data_attempted_at')))
+        || ($f->events_synced_at === null && DataSettings::due($pair, 'events', $f->getRawOriginal('final_data_attempted_at')))
+        || (! $f->has_lineups && DataSettings::due($pair, 'lineups', $f->getRawOriginal('player_stats_attempted_at')))
+        || (! $f->player_stats_synced_at && DataSettings::due($pair, 'players', $f->getRawOriginal('player_stats_attempted_at')));
+    }
+
     private function recordAttempts(Fixture $fixture, string $phase): array
     {
         $attempts = ['final_data' => false, 'player_stats' => false, 'lineups' => false];
@@ -170,12 +212,15 @@ class FixtureSyncService
                 return $attempts;
             }
             $attributes = [];
-            if ($phase !== 'player-stats' && $fixture->final_data_synced_at === null && $this->due($fixture, 'final_data')) {
+            $pair = DataSettings::pair($fixture);
+            $canFinal = (! $fixture->statistics_synced_at && DataSettings::due($pair, 'statistics', $fixture->getRawOriginal('final_data_attempted_at'))) || (! $fixture->events_synced_at && DataSettings::due($pair, 'events', $fixture->getRawOriginal('final_data_attempted_at')));
+            $canPlayers = (! $fixture->player_stats_synced_at && DataSettings::due($pair, 'players', $fixture->getRawOriginal('player_stats_attempted_at'))) || (! $fixture->has_lineups && DataSettings::due($pair, 'lineups', $fixture->getRawOriginal('player_stats_attempted_at')));
+            if ($canFinal && $phase !== 'player-stats' && $fixture->final_data_synced_at === null && $this->due($fixture, 'final_data')) {
                 $attributes['final_data_sync_attempts'] = $fixture->final_data_sync_attempts + 1;
                 $attributes['final_data_attempted_at'] = now('UTC');
                 $attempts['final_data'] = true;
             }
-            if (in_array($phase, ['post-match', 'player-stats'], true) && ($fixture->player_stats_synced_at === null || ! $fixture->has_lineups) && $this->due($fixture, 'player_stats')) {
+            if ($canPlayers && in_array($phase, ['post-match', 'player-stats'], true) && ($fixture->player_stats_synced_at === null || ! $fixture->has_lineups) && $this->due($fixture, 'player_stats')) {
                 $attributes['player_stats_sync_attempts'] = $fixture->player_stats_sync_attempts + 1;
                 $attributes['player_stats_attempted_at'] = now('UTC');
                 $attempts['player_stats'] = true;
@@ -201,10 +246,13 @@ class FixtureSyncService
 
         $wasFinished = $fixture->isFinished();
         $payload ??= $this->api->getFixture((int) $fixture->external_id)[0] ?? null;
-        if ($payload === null) {
+        if ($payload === null || (int) data_get($payload, 'fixture.id') !== (int) $fixture->external_id) {
             throw new RuntimeException('Fixture missing from API response.');
         }
 
+        if ((int) data_get($payload, 'league.id') !== (int) $fixture->league->external_id || (int) data_get($payload, 'league.season') !== $fixture->season) {
+            throw new RuntimeException('Unexpected competition.');
+        }
         $this->fixtures->storeFixtures([$payload]);
         $fixture->refresh();
         $this->live->forgetCache();
@@ -212,25 +260,39 @@ class FixtureSyncService
             $attempts = $this->recordAttempts($fixture, $phase);
         }
 
-        if (! empty($payload['lineups']) && $fixture->shouldSyncLineups()) {
+        $pair = DataSettings::pair($fixture);
+        if (DataSettings::enabled($pair, 'lineups') && ! empty($payload['lineups']) && $fixture->shouldSyncLineups()) {
             $this->storeLineups($fixture, $payload['lineups']);
         }
 
         if ($fixture->isLive()) {
-            $this->runDatasets([
+            $tasks = [
                 'events' => fn () => $this->events->storeFixtureEvents($this->dataset($payload, 'events', $fixture), $fixture->id),
                 'statistics' => fn () => $this->statistics->storeFixtureStats($this->dataset($payload, 'statistics', $fixture), $fixture->id),
-            ]);
+            ];
+            foreach ($tasks as $type => $task) {
+                $key = 'football:detail:'.$fixture->id.':'.$type;
+                if (! DataSettings::due($pair, $type, Cache::get($key))) {
+                    unset($tasks[$type]);
+
+                    continue;
+                }
+                $tasks[$type] = function () use ($task, $key) {
+                    $task();
+                    Cache::put($key, now()->toDateTimeString(), now()->addDays(8));
+                };
+            }
+            $this->runDatasets($tasks);
         } elseif ($fixture->isFinished()) {
             $tasks = [];
             if ($fixture->final_data_synced_at === null && $attempts['final_data']) {
                 $tasks['final_data'] = fn () => $this->storeFinalData($fixture, $payload);
             }
             if ($phase === 'post-match' && $attempts['player_stats']) {
-                if (! $fixture->has_lineups) {
+                if (! $fixture->has_lineups && DataSettings::enabled($pair, 'lineups')) {
                     $tasks['lineups'] = fn () => $this->storeLineups($fixture, $this->dataset($payload, 'lineups', $fixture));
                 }
-                if ($fixture->player_stats_synced_at === null) {
+                if ($fixture->player_stats_synced_at === null && DataSettings::enabled($pair, 'players')) {
                     $tasks['players'] = fn () => $this->storePlayers($fixture, $this->dataset($payload, 'players', $fixture));
                 }
             }
@@ -260,7 +322,7 @@ class FixtureSyncService
     private function storeFinalData(Fixture $fixture, array $payload): void
     {
         $tasks = [];
-        if ($fixture->statistics_synced_at === null) {
+        if ($fixture->statistics_synced_at === null && DataSettings::enabled(DataSettings::pair($fixture), 'statistics')) {
             $tasks['statistics'] = function () use ($fixture, $payload): void {
                 $statistics = $this->dataset($payload, 'statistics', $fixture);
                 DB::transaction(function () use ($fixture, $statistics): void {
@@ -271,7 +333,7 @@ class FixtureSyncService
                 });
             };
         }
-        if ($fixture->events_synced_at === null) {
+        if ($fixture->events_synced_at === null && DataSettings::enabled(DataSettings::pair($fixture), 'events')) {
             $tasks['events'] = function () use ($fixture, $payload): void {
                 $events = $this->dataset($payload, 'events', $fixture);
                 DB::transaction(function () use ($fixture, $events): void {

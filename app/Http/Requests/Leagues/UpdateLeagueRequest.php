@@ -49,11 +49,11 @@ class UpdateLeagueRequest extends FormRequest
         }
 
         $result = [
-            'exact_score_points' => (int) ($rules['exact_score_points'] ?? 10),
-            'correct_result_points' => (int) ($rules['correct_result_points'] ?? 5),
-            'correct_goal_difference_points' => (int) ($rules['correct_goal_difference_points'] ?? 3),
-            'correct_home_goals_points' => (int) ($rules['correct_home_goals_points'] ?? 1),
-            'correct_away_goals_points' => (int) ($rules['correct_away_goals_points'] ?? 1),
+            'exact_score_points' => (int) ($rules['exact_score_points'] ?? 20),
+            'correct_result_points' => (int) ($rules['correct_result_points'] ?? 8),
+            'correct_goal_difference_points' => (int) ($rules['correct_goal_difference_points'] ?? 4),
+            'correct_home_goals_points' => (int) ($rules['correct_home_goals_points'] ?? 3),
+            'correct_away_goals_points' => (int) ($rules['correct_away_goals_points'] ?? 3),
             'boosted_predictions_enabled' => (bool) ($rules['boosted_predictions_enabled'] ?? false),
             'boosted_predictions_limit' => (int) ($rules['boosted_predictions_limit'] ?? 3),
             'boosted_confidence_threshold' => (string) ($rules['boosted_confidence_threshold'] ?? 'low'),

@@ -89,6 +89,15 @@ export interface MatchDetails {
     statusShort: string | null;
     status: string;
     elapsedTime: number | null;
+    updatedAt: string | null;
+    forecast: {
+        model: string;
+        publishedAt: string | null;
+        home: number | null;
+        draw: number | null;
+        away: number | null;
+        score: [number | null, number | null];
+    } | null;
     hasAiPrediction: boolean;
     userPrediction?: {
         winnerId: number | null;

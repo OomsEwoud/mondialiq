@@ -40,6 +40,9 @@ trait HasFixtureSync
     public function scopeForConfiguredCompetition(Builder $query): Builder
     {
         $competitions = CompetitionConfig::configured();
+        if (! $competitions) {
+            return $query->whereRaw('1 = 0');
+        }
 
         return $query->where(function (Builder $query) use ($competitions): void {
             foreach ($competitions as $competition) {

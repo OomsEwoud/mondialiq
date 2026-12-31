@@ -8,7 +8,7 @@ use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
-#[Signature('ml:export {--kickoff-timezone= : Verified timezone of stored match_date values}')]
+#[Signature('ml:export {--historical=* : Explicit offline league:season pairs} {--kickoff-timezone= : Verified timezone of stored match_date values}')]
 #[Description('Export local fixture data read-only for the ML baseline')]
 class ExportMlFixtures extends Command
 {
@@ -22,7 +22,13 @@ class ExportMlFixtures extends Command
             return self::FAILURE;
         }
 
-        $path = $exporter->export($timezone);
+        try {
+            $path = $exporter->export($timezone, $this->option('historical'));
+        } catch (\RuntimeException|\InvalidArgumentException $exception) {
+            $this->error($exception->getMessage());
+
+            return self::FAILURE;
+        }
         $this->info("ML-export opgeslagen: {$path}");
         $this->line(file_get_contents($path.'.summary.json'));
 

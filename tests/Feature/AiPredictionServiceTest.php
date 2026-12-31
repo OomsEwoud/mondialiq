@@ -8,9 +8,16 @@ use App\Models\FixtureOdd;
 use App\Models\League;
 use App\Models\Prediction;
 use App\Models\Team;
+use App\Models\User;
+use App\Queries\Fixture\FixtureQuery;
 use App\Services\Prediction\AiPredictionPromptBuilder;
 use App\Services\Prediction\AiPredictionService;
+use App\Services\Prediction\AiPublication;
+use App\Services\Prediction\AiRankingService;
 use App\Services\Prediction\OpenAiResponseClient;
+use App\Support\Competition\CompetitionContext;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Mockery\MockInterface;
 
@@ -376,7 +383,7 @@ function createAiPredictionServiceFixture(): Fixture
         'away_team_id' => $awayTeam->id,
         'round_name' => 'Group Stage - Matchday 1',
         'season' => 2026,
-        'match_date' => '2026-06-12 18:00:00',
+        'match_date' => now('Europe/Brussels')->addDay()->toDateTimeString(),
         'status_long' => 'Not Started',
     ]);
 }
@@ -455,3 +462,86 @@ function seedApiPrediction(
         'advice' => $advice,
     ]);
 }
+
+test('the first publication is frozen even on forced reruns and closes at kickoff', function () {
+    $game = createAiPredictionServiceFixture();
+    $start = CarbonImmutable::parse($game->kickoffAt())->utc();
+    $this->travelTo($start->subSecond());
+    mockOpenAiResponse(['predicted_outcome' => 'home', 'predicted_home_score' => 2, 'predicted_away_score' => 1, 'home_chance' => 58, 'draw_chance' => 24, 'away_chance' => 18, 'confidence' => 72, 'explanation' => 'Home advantage', 'key_factors' => ['home']]);
+    $service = app(AiPredictionService::class);
+    $first = $service->predict($game);
+    $this->artisan('app:generate-ai-predictions --force')->assertSuccessful();
+    expect($game->predictions()->sole()->ai_publication['content_sha256'])->toBe(AiPublication::fingerprint($first->fresh()));
+    foreach ([$start, $start->addSecond()] as $when) {
+        $this->travelTo($when);
+        expect(fn () => $service->predict($game))->toThrow(RuntimeException::class, 'gesloten');
+    }
+    expect(fn () => $first->update(['advice' => 'changed']))->toThrow(DomainException::class);
+    expect(fn () => $first->delete())->toThrow(DomainException::class);
+});
+test('a provider response at kickoff cannot publish', function () {
+    $game = createAiPredictionServiceFixture();
+    mockOpenAiResponse(['predicted_outcome' => 'home', 'predicted_home_score' => 2, 'predicted_away_score' => 1, 'home_chance' => 58, 'draw_chance' => 24, 'away_chance' => 18, 'confidence' => 72, 'explanation' => 'Home advantage', 'key_factors' => ['home']], function () use ($game) {
+        $this->travelTo(CarbonImmutable::parse($game->kickoffAt())->utc());
+
+        return true;
+    });
+    expect(fn () => app(AiPredictionService::class)->predict($game))->toThrow(RuntimeException::class, 'tijdens AI-generatie');
+    expect($game->predictions()->count())->toBe(0);
+});
+
+test('local scheduler publishes once only after enough observed results and measures the frozen forecast', function () {
+    Http::preventStrayRequests();
+    $this->travelTo(CarbonImmutable::parse('2026-09-10 10:00:00', 'UTC'));
+    $game = createAiPredictionServiceFixture();
+    $game->update(['fixture_basics_synced_at' => now(), 'match_date' => '2026-09-10 18:00:00', 'status_short' => 'NS']);
+    config(['api-football.competitions' => $game->league->external_id.':2026']);
+    for ($i = 0; $i < 10; $i++) {
+        $past = $game->replicate();
+        $past->forceFill(['external_id' => 800000 + $i, 'status_short' => 'FT', 'match_date' => now()->subDays($i + 2), 'fulltime_home_goals' => 2, 'fulltime_away_goals' => 1,
+            'created_at' => now()->subDay(), 'updated_at' => $i === 9 ? now()->addMinute() : now()->subHour(), 'fixture_basics_synced_at' => now()->subHour()])->save();
+    }
+    $this->artisan('predictions:publish-local')->assertSuccessful();
+    expect($game->predictions()->count())->toBe(0);
+    $this->travel(2)->minutes();
+    $this->artisan('predictions:publish-local --dry-run')->assertSuccessful();
+    expect($game->predictions()->count())->toBe(0);
+    $this->artisan('predictions:publish-local')->assertSuccessful();
+    $this->artisan('predictions:publish-local')->assertSuccessful();
+    $pick = $game->predictions()->sole();
+    expect($pick->ai_publication['model'])->toBe('poisson-1')->and($pick->ai_publication['history_count'])->toBe(10)
+        ->and(round($pick->home_chance + $pick->draw_chance + $pick->away_chance, 2))->toBe(100.0);
+    config(['inertia.ssr.enabled' => false]);
+    expect($game->fresh()->loadMatchDetails()->aiPrediction?->id)->toBe($pick->id);
+    expect(AiPublication::matches($pick, $pick->ai_publication, $game->kickoffAt(), [$game->home_team_id, $game->away_team_id]))->toBeTrue();
+    $this->actingAs(User::factory()->create())->get(route('matches.show', $game))
+        ->assertOk()->assertInertia(fn ($page) => $page->component('match-details')->where('match.forecast.model', 'poisson-1'));
+    $game->update(['status_short' => 'PST']);
+    $this->get(route('matches.show', $game))->assertInertia(fn ($page) => $page->where('match.forecast', null));
+    $this->travel(12)->hours();
+    $game->update(['status_short' => 'FT', 'fulltime_home_goals' => 2, 'fulltime_away_goals' => 1]);
+    $this->artisan('predictions:validate')->assertSuccessful();
+    expect($pick->fresh()->points_awarded_at)->not->toBeNull();
+    $stats = app(AiRankingService::class)->overview(['period' => 'all', 'predictionType' => 'all', 'competition' => null, 'team' => null, 'confidence' => 'all']);
+    expect($stats['modelPerformance'][0])->toMatchArray(['model' => 'poisson-1', 'n' => 1, 'accuracy' => 1.0])
+        ->and($stats['modelPerformance'][0]['logLoss'])->toBe(round(-log($pick->home_chance / 100), 4));
+    Http::assertNothingSent();
+});
+test('explicit competitions never form a cross product', function () {
+    $a = createAiPredictionServiceFixture();
+    $b = createAiPredictionServiceFixture();
+    $b->update(['season' => 2025]);
+    $cross = $a->replicate();
+    $cross->forceFill(['external_id' => 600000, 'season' => 2025])->save();
+    config(['api-football.competitions' => $a->league->external_id.':2026,'.$b->league->external_id.':2025']);
+    $context = app(CompetitionContext::class);
+    $query = new FixtureQuery($context->leagueIds(), $context->season());
+    expect($query->build()->pluck('id')->sort()->values()->all())->toBe([$a->id, $b->id]);
+    $this->actingAs(User::factory()->create())->get('/matches/'.$cross->id)->assertNotFound();
+});
+
+test('manual response adapter uses only a completed text response', function () {
+    config(['openai.api_key' => 'test', 'openai.base_uri' => 'https://example.test/v1']);
+    Http::fake(['https://example.test/v1/responses' => Http::response(['status' => 'completed', 'output' => [['type' => 'message', 'content' => [['type' => 'output_text', 'text' => 'ok']]]]])]);
+    expect(app(OpenAiResponseClient::class)->create(['model' => 'test'])->outputText)->toBe('ok');
+});

@@ -163,7 +163,7 @@ class Fixture extends Model
         $aiUserId = User::aiUser()?->id;
 
         return $this->hasOne(Prediction::class)
-            ->where('source', PredictionTypes::Ai->value)
+            ->where('source', PredictionTypes::Ai->value)->oldest('predictions.id')
             ->when($aiUserId, function ($query) use ($aiUserId) {
                 $query->where(function ($q) use ($aiUserId) {
                     $q->whereNull('user_id')
@@ -201,7 +201,13 @@ class Fixture extends Model
 
     public function hasStarted(): bool
     {
-        return CarbonImmutable::parse($this->kickoffAt())->isPast();
+        return CarbonImmutable::parse($this->kickoffAt())->lessThanOrEqualTo(now());
+    }
+
+    public function acceptsPredictions(): bool
+    {
+        return ($this->status_short === 'NS' || ($this->status_short === null && $this->status_long === 'Not Started'))
+            && ! $this->hasStarted();
     }
 
     public function loadMatchDetails(?User $user = null): self

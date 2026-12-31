@@ -6,7 +6,9 @@ use App\Enums\PredictionTypes;
 use App\Models\Fixture;
 use App\Models\Prediction;
 use App\Models\User;
+use App\Support\Competition\CompetitionContext;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class AiPredictionService
@@ -21,9 +23,20 @@ class AiPredictionService
 
     public function predict(Fixture $fixture): Prediction
     {
+        $fixture->refresh();
+        if (! app(CompetitionContext::class)->withoutArchive(Fixture::query())->whereKey($fixture->id)->exists()) {
+            throw new RuntimeException('Archiefwedstrijd uitgesloten.');
+        }
+        if (! $fixture->acceptsPredictions()) {
+            throw new RuntimeException('AI-publicatie gesloten.');
+        }
+        if ($existing = $fixture->predictions()->where('source', 'ai')->oldest('id')->first()) {
+            return $existing;
+        }
         $fixture->loadMissing(['homeTeam:id,name', 'awayTeam:id,name']);
 
-        $response = $this->openAi->create($this->openAiParameters($fixture));
+        $parameters = $this->openAiParameters($fixture);
+        $response = $this->openAi->create($parameters);
 
         $prediction = $this->decodePrediction($response->outputText);
 
@@ -32,10 +45,48 @@ class AiPredictionService
             $prediction,
         );
 
-        return Prediction::query()->updateOrCreate(
-            $this->predictionIdentity($fixture),
-            $this->predictionAttributes($fixture, $validatedPrediction),
-        );
+        return $this->publish($fixture, $validatedPrediction, [
+            'source' => 'openai', 'model' => self::MODEL,
+            'prompt_sha256' => hash('sha256', $parameters['instructions']),
+            'input_sha256' => hash('sha256', $parameters['input']),
+        ]);
+    }
+
+    public function predictLocally(Fixture $fixture, LocalPoisson $model): Prediction
+    {
+        if (! $fixture->acceptsPredictions()) {
+            throw new RuntimeException('AI-publicatie gesloten.');
+        }
+        [$prediction,$evidence] = $model->forecast($fixture);
+
+        return $this->publish($fixture, $prediction, $evidence);
+    }
+
+    private function publish(Fixture $fixture, array $validatedPrediction, array $evidence): Prediction
+    {
+        return DB::transaction(function () use ($fixture, $validatedPrediction, $evidence): Prediction {
+            $locked = Fixture::lockForUpdate()->findOrFail($fixture->id);
+            if (($evidence['source'] === 'local' && $locked->updated_at?->ne($fixture->updated_at)) || $locked->only(['league_id', 'season', 'home_team_id', 'away_team_id']) !== $fixture->only(['league_id', 'season', 'home_team_id', 'away_team_id'])
+                || $locked->kickoffAt() !== $fixture->kickoffAt() || ! $locked->acceptsPredictions()) {
+                throw new RuntimeException('Aftrap of wedstrijd gewijzigd tijdens AI-generatie.');
+            }
+            if ($existing = $locked->predictions()->where('source', 'ai')->oldest('id')->lockForUpdate()->first()) {
+                return $existing;
+            }
+            $record = new Prediction([...$this->predictionIdentity($locked), ...$this->predictionAttributes($locked, $validatedPrediction)]);
+            $record->ai_publication = [
+                'version' => 1, 'content_sha256' => AiPublication::fingerprint($record), ...$evidence,
+                'published_at' => now('UTC')->toIso8601String(), 'kickoff' => $locked->kickoffAt(),
+                'teams' => [$locked->home_team_id, $locked->away_team_id],
+            ];
+            $record->ai_publication = [...$record->ai_publication, 'evidence_sha256' => AiPublication::evidenceHash($record->ai_publication)];
+            $record->save();
+            if (! $locked->acceptsPredictions()) {
+                throw new RuntimeException('AI-publicatie buiten de deadline.');
+            }
+
+            return $record;
+        }, 3);
     }
 
     private function openAiParameters(Fixture $fixture): array

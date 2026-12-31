@@ -15,6 +15,7 @@ class EditAccountController extends Controller
     {
         $props = [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
+            'pendingGoogleLink' => $request->session()->get('social_link.user') === $request->user()->id && $request->session()->get('social_link.expires') > now()->timestamp,
             'status' => $request->session()->get('status'),
             'canManageTwoFactor' => Features::canManageTwoFactorAuthentication(),
             'accountUser' => $this->accountUser($request),

@@ -15,7 +15,7 @@ export default function LiveMatches({ initialMatches }: Props) {
     const { matches, lastUpdatedAt, hasPollingError } = useLiveFixturesPolling(
         initialMatches,
         {
-            enabled: initialMatches.length > 0,
+            enabled: true,
         },
     );
     const visibleMatches = matches;

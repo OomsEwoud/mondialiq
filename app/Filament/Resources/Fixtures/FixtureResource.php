@@ -100,7 +100,7 @@ class FixtureResource extends Resource
 
     public static function canDelete(Model $record): bool
     {
-        return static::userIsSuperAdmin();
+        return static::userIsSuperAdmin() && ! $record->predictions()->exists();
     }
 
     public static function canDeleteAny(): bool

@@ -5,6 +5,7 @@ use App\Models\League;
 use App\Models\Prediction;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\Prediction\AiPublication;
 use Carbon\CarbonImmutable;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -40,6 +41,7 @@ function createAiRankingPrediction(array $attributes = [], array $fixtureAttribu
         ...$attributes,
     ]);
     $prediction->created_at = CarbonImmutable::parse($fixture->kickoffAt())->utc()->subHour();
+    $prediction->ai_publication = ['version' => 1, 'content_sha256' => AiPublication::fingerprint($prediction), 'published_at' => $prediction->created_at->toIso8601String(), 'kickoff' => $fixture->kickoffAt(), 'teams' => [$fixture->home_team_id, $fixture->away_team_id]];
     $prediction->save();
 
     return $prediction;
@@ -88,7 +90,7 @@ test('unfinished incomplete and post kickoff predictions cannot inflate accuracy
     createAiRankingPrediction(['advice' => 'AI outcome: home_or_draw.']);
     $late = createAiRankingPrediction();
     $late->created_at = '2026-10-01 18:00:00'; // Kickoff is 20:00 Brussels, 18:00 UTC.
-    $late->save();
+    $late->saveQuietly();
     createAiRankingPrediction(['visibility' => 'private']);
     createAiRankingPrediction(['source' => 'user']);
     createAiRankingPrediction([], ['match_date' => '2026-10-07 20:00:00', 'status_short' => 'NS', 'status_long' => 'Not Started']);
@@ -164,7 +166,7 @@ test('AI draws are assessed on full time results and missing or fractional score
 
 test('all periods include older predictions and recent performance is newest first', function () {
     foreach (range(1, 7) as $day) {
-        createAiRankingPrediction(['advice' => $day === 1 ? 'AI outcome: away.' : 'AI outcome: home.'], [
+        $created[$day] = createAiRankingPrediction(['advice' => $day === 1 ? 'AI outcome: away.' : 'AI outcome: home.'], [
             'match_date' => "2025-08-0{$day} 20:00:00",
         ]);
     }
@@ -175,7 +177,7 @@ test('all periods include older predictions and recent performance is newest fir
     $this->get(route('leaderboards', ['period' => 'all']))
         ->assertOk()->assertInertia(fn (Assert $page) => $page
         ->where('summary.predictionCount', 7)->where('summary.correctCount', 6)
-        ->has('recentPredictions', 7)->where('recentPredictions.0.id', 7)
+        ->has('recentPredictions', 7)->where('recentPredictions.0.id', $created[7]->id)
         ->where('recentPredictions.6.correct', false)->where('periodPerformance.1.change', null));
 });
 
@@ -262,15 +264,15 @@ test('competitions are ranked by AI accuracy and external references cannot alte
 
 test('recent prediction performance keeps only the latest twelve evaluated results', function () {
     foreach (range(1, 14) as $day) {
-        createAiRankingPrediction([], ['match_date' => sprintf('2026-09-%02d 20:00:00', $day)]);
+        $created[$day] = createAiRankingPrediction([], ['match_date' => sprintf('2026-09-%02d 20:00:00', $day)]);
     }
     $this->actingAs(User::factory()->create())->get(route('leaderboards', ['period' => 'all']))
         ->assertOk()->assertInertia(fn (Assert $page) => $page
         ->where('summary.predictionCount', 14)->has('recentPredictions', 12)
-        ->where('recentPredictions.0.id', 14)->where('recentPredictions.11.id', 3));
+        ->where('recentPredictions.0.id', $created[14]->id)->where('recentPredictions.11.id', $created[3]->id));
 });
 
-test('one engine counts only the latest public AI prediction for each fixture', function () {
+test('one engine counts only the first public AI prediction for each fixture', function () {
     $original = createAiRankingPrediction();
     $latest = $original->replicate();
     $latest->created_at = $original->created_at;
@@ -283,6 +285,17 @@ test('one engine counts only the latest public AI prediction for each fixture', 
 
     $this->actingAs(User::factory()->create())->get(route('leaderboards'))
         ->assertOk()->assertInertia(fn (Assert $page) => $page
-        ->where('summary.predictionCount', 1)->where('summary.accuracy', 0)
-        ->where('recentPredictions.0.id', $latest->id));
+        ->where('summary.predictionCount', 1)->where('summary.accuracy', 100)
+        ->where('recentPredictions.0.id', $original->id));
+});
+
+test('missing evidence changed output and rescheduling cannot contribute to measured accuracy', function () {
+    $legacy = createAiRankingPrediction();
+    $changed = createAiRankingPrediction();
+    $moved = createAiRankingPrediction();
+    Prediction::whereKey($legacy->id)->update(['ai_publication' => null]);
+    Prediction::whereKey($changed->id)->update(['advice' => 'AI outcome: away.']);
+    $moved->fixture->update(['match_date' => '2026-10-01 19:00:00']);
+    $this->actingAs(User::factory()->create())->get(route('leaderboards'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('summary.evaluatedCount', 0));
 });

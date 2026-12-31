@@ -36,6 +36,6 @@ final readonly class ApiQuota
     {
         $value = trim($response->header($name));
 
-        return ctype_digit($value) ? (int) $value : null;
+        return ctype_digit($value) && (int) $value <= 10000000 ? (int) $value : null;
     }
 }

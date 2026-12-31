@@ -57,6 +57,11 @@ test('a viewer can see public predictions of another user', function () {
         'away_goals' => 1,
     ]);
 
+    $hidden = $fixture->replicate();
+    $hidden->external_id = 742115;
+    $hidden->save();
+    Prediction::create(['fixture_id' => $hidden->id, 'user_id' => $owner->id, 'source' => 'user', 'visibility' => 'private', 'points' => 9, 'points_awarded_at' => now()]);
+
     $this
         ->actingAs($viewer)
         ->get(route('users.predictions', $owner))

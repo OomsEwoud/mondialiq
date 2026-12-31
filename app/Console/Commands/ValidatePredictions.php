@@ -25,6 +25,8 @@ class ValidatePredictions extends Command
     {
         $this->info('Valideren van user predictions voor afgewerkte fixtures');
 
+        $restored = $this->userPredictionScoringService->repairMissingAwards();
+        $this->line("{$restored} groepsresultaten hersteld uit opgeslagen toekenningen.");
         $fixtures = $this->finishedFixturesWithUnscoredPredictions();
 
         $this->info("{$fixtures->count()} afgewerkte fixtures met open predictions gevonden.");
@@ -86,8 +88,8 @@ class ValidatePredictions extends Command
     {
         return Fixture::query()
             ->finished()
-            ->whereHas('userPredictions', fn ($query) => $query->whereNull('points_awarded_at'))
-            ->with(['userPredictions' => fn ($query) => $query->whereNull('points_awarded_at')])
+            ->whereHas('predictions', fn ($query) => $query->whereNull('points_awarded_at')->where(fn ($eligible) => $eligible->where('source', 'user')
+                ->orWhere(fn ($ai) => $ai->where('source', 'ai')->whereNotNull('ai_publication'))))
             ->orderBy('match_date')
             ->get([
                 'id',

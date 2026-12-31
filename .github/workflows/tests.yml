@@ -1,52 +1,64 @@
-name: tests
-
-on:
-  push:
-    branches:
-      - develop
-      - main
-      - master
-      - workos
-  pull_request:
-    branches:
-      - develop
-      - main
-      - master
-      - workos
-
+name: Application
+on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
-  ci:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql]
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: mondialiq_p0_ci
+          MYSQL_USER: ci
+          MYSQL_PASSWORD: ci
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      APP_ENV: testing
+      CACHE_STORE: array
+      MAIL_MAILER: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      DB_CONNECTION: ${{ matrix.db }}
+      DB_HOST: 127.0.0.1
+      DB_USERNAME: ci
+      DB_PASSWORD: ci
+      DB_DATABASE: ${{ matrix.db == 'mysql' && 'mondialiq_p0_ci' || '/tmp/mondialiq_p0_ci.sqlite' }}
+      DB_URL: ''
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-          tools: composer:v2
-          coverage: xdebug
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
+          extensions: pdo_mysql, pdo_sqlite
+          coverage: none
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
-
-      - name: Install Node Dependencies
-        run: npm i
-
-      - name: Install Dependencies
-        run: composer install --no-interaction --prefer-dist --optimize-autoloader
-
-      - name: Copy Environment File
-        run: cp .env.example .env
-
-      - name: Generate Application Key
-        run: php artisan key:generate
-
-      - name: Build Assets
-        run: npm run build
-
-      - name: Tests
-        run: ./vendor/bin/pest
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: composer install --prefer-dist --no-interaction
+      - run: echo "APP_KEY=$(php artisan key:generate --show)" >> "$GITHUB_ENV"
+      - run: npm ci && npm run build
+      - run: touch /tmp/mondialiq_p0_ci.sqlite
+      - run: php artisan migrate --no-interaction && php artisan migrate:status
+      - run: php tests/Integration/ConcurrentBoost.php
+      - name: Verify the Laravel to Python export
+        run: |
+          php artisan ml:export --kickoff-timezone=Europe/Brussels
+          python -c "from pathlib import Path; from ml.data import read_export; assert len(read_export(next(Path('storage/app/private/ml').glob('*.jsonl')))[1]) == 2"
+      - run: php tests/Integration/ConcurrentBoost.php private
+      - run: php tests/Integration/ConcurrentFootballBudget.php
+      - run: php artisan test --compact

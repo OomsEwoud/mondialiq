@@ -8,11 +8,20 @@ use Carbon\CarbonImmutable;
 
 class HistoricalDataAudit
 {
+    public function __construct(private readonly HistoricalDataImporter $importer, private readonly HistoricalManifest $manifest) {}
+
     public function inspect(CompetitionConfig $competition): array
     {
         $rows = $competition->constrain(Fixture::query())->with(['homeTeam:id,external_id', 'awayTeam:id,external_id'])
             ->orderBy('match_date')->orderBy('id')->get();
         $issues = [];
+        if ($batch = $this->importer->latest($competition)) {
+            try {
+                $this->manifest->verifiedIds($competition, $batch);
+            } catch (\RuntimeException|\InvalidArgumentException $exception) {
+                $issues[] = ['issue' => 'snapshot_mismatch', 'detail' => $exception->getMessage()];
+            }
+        }
         $teams = [];
         $statuses = [];
         $identities = [];
@@ -57,7 +66,11 @@ class HistoricalDataAudit
         foreach ($teams as $team => $dates) {
             $gaps = [];
             for ($i = 1; $i < count($dates); $i++) {
-                $days = CarbonImmutable::parse($dates[$i - 1])->diffInDays(CarbonImmutable::parse($dates[$i]));
+                try {
+                    $days = CarbonImmutable::parse($dates[$i - 1])->diffInDays(CarbonImmutable::parse($dates[$i]));
+                } catch (\Exception) {
+                    continue;
+                }
                 if ($days > 45) {
                     $gaps[] = ['from' => $dates[$i - 1], 'to' => $dates[$i], 'days' => $days];
                 }

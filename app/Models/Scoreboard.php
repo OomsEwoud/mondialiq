@@ -24,9 +24,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class Scoreboard extends Model
 {
+    protected $attributes = ['ranking_version' => 2];
+
     protected function casts(): array
     {
         return [
+            'ranking_version' => 'integer',
             'is_active' => 'boolean',
             'scoring_rules' => 'array',
         ];
@@ -46,7 +49,7 @@ class Scoreboard extends Model
 
     public function rankedUsers(): BelongsToMany
     {
-        $exactScorePoints = (int) $this->scoringRule('exact_score_points', 20);
+        $exactScorePoints = (int) ($this->scoring_rules['exact_score_points'] ?? 10);
 
         return $this->users()
             ->select(['users.id', 'users.name', 'users.avatar', 'users.is_system_user'])
@@ -55,7 +58,11 @@ class Scoreboard extends Model
                     ->where('scoreboard_predictions.scoreboard_id', $this->id)
                     ->whereNotNull('scoreboard_predictions.points_awarded_at'),
             ], 'scoreboard_predictions.points')
-            ->withCount('predictions')
+            ->when($this->ranking_version === 2,
+                fn ($query) => $query->withCount(['scoreboardPredictions as predictions_count' => fn ($q) => $q
+                    ->where('scoreboard_predictions.scoreboard_id', $this->id)
+                    ->whereNotNull('scoreboard_predictions.points_awarded_at')]),
+                fn ($query) => $query->withCount('predictions'))
             ->withCount([
                 'scoreboardPredictions as scoring_predictions_count' => fn (Builder $query) => $query
                     ->where('scoreboard_predictions.scoreboard_id', $this->id)
@@ -63,7 +70,9 @@ class Scoreboard extends Model
                 'scoreboardPredictions as perfect_predictions_count' => fn (Builder $query) => $query
                     ->where('scoreboard_predictions.scoreboard_id', $this->id)
                     ->whereNotNull('scoreboard_predictions.points_awarded_at')
-                    ->whereRaw('scoreboard_predictions.points >= ?', [$exactScorePoints]),
+                    ->when($this->ranking_version === 2,
+                        fn ($q) => $q->where('predictions.award_snapshot->global->exactScore', true),
+                        fn ($q) => $q->where('scoreboard_predictions.points', '>=', $exactScorePoints)),
             ])
             ->withMax('predictions', 'updated_at')
             ->orderByDesc('predictions_sum_points')
@@ -78,21 +87,22 @@ class Scoreboard extends Model
 
     public function scoringRule(string $key, mixed $default = null): mixed
     {
-        $rules = $this->scoring_rules ?? [];
+        return $this->effectiveRules()[$key] ?? $default;
+    }
 
-        $defaults = [
-            'exact_score_points' => 10,
-            'correct_result_points' => 5,
-            'correct_goal_difference_points' => 3,
-            'correct_home_goals_points' => 1,
-            'correct_away_goals_points' => 1,
+    public function effectiveRules(): array
+    {
+        return array_replace([
+            'exact_score_points' => 20,
+            'correct_result_points' => 8,
+            'correct_goal_difference_points' => 4,
+            'correct_home_goals_points' => 3,
+            'correct_away_goals_points' => 3,
             'boosted_predictions_enabled' => false,
             'boosted_predictions_limit' => 3,
             'boosted_confidence_threshold' => 'low',
             'boosted_prediction_bonus_points' => 2,
-        ];
-
-        return $rules[$key] ?? $defaults[$key] ?? $default;
+        ], $this->scoring_rules ?? []);
     }
 
     public function boostedPredictionsEnabled(): bool

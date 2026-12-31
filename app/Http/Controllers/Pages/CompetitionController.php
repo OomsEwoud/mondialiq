@@ -11,6 +11,7 @@ use App\Models\Standing;
 use App\Models\Team;
 use App\Models\TeamStatistic;
 use App\Services\Fixture\FixturePaginationService;
+use App\Support\Competition\CompetitionContext;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -22,8 +23,10 @@ class CompetitionController extends Controller
     public function __invoke(
         Request $request,
         League $league,
+        CompetitionContext $context,
         FixturePaginationService $paginationService,
     ): Response {
+        $league = $context->directory()->findOrFail($league->id);
         $season = $this->season($league);
         $tab = $request->string('tab')->toString();
         $tab = in_array($tab, self::TABS, true) ? $tab : 'overview';
@@ -41,7 +44,7 @@ class CompetitionController extends Controller
 
     private function season(League $league): ?int
     {
-        return $league->fixtures()->max('season')
+        return $league->directory_season
             ?? $league->standings()->max('season')
             ?? $league->teamStatistics()->max('season')
             ?? $league->playerSeasonStats()->max('season');

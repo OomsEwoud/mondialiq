@@ -4,6 +4,21 @@ namespace App\Concerns\FootballApi;
 
 trait FixtureEndpoints
 {
+    public function getLiveLeagues(array $leagues): array
+    {
+        if (! $leagues || count($leagues) > 20 || array_filter($leagues, fn ($id) => ! is_int($id) || $id < 1)) {
+            throw new \InvalidArgumentException('Invalid live leagues.');
+        }
+        sort($leagues);
+
+        return $this->call('/fixtures', ['live' => implode('-', array_unique($leagues)), 'timezone' => 'Europe/Brussels']);
+    }
+
+    public function getFixtureInjuries(int $fixture): array
+    {
+        return $this->callAllPages('/injuries', ['fixture' => $fixture]);
+    }
+
     public function getHistoricalFixtures(int $leagueId, int $season): array
     {
         $json = $this->rawCall('/fixtures', ['league' => $leagueId, 'season' => $season, 'timezone' => 'UTC']);

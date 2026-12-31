@@ -6,6 +6,7 @@ use App\Models\Fixture;
 use App\Models\League;
 use App\Services\Apis\FootballApiBudget;
 use App\Services\Football\CompetitionConfig;
+use App\Services\Football\DataSettings;
 use App\Services\MachineLearning\HistoricalDataAudit;
 use App\Services\MachineLearning\HistoricalDataImporter;
 use Illuminate\Console\Attributes\Signature;
@@ -35,14 +36,15 @@ class MlData extends Command
                     continue;
                 }
                 $batch = $importer->latest($competition);
-                $complete = $batch?->completed_at !== null;
-                $fetch = $batch === null || ($complete && $this->option('force'));
+                $auditResult = $audit->inspect($competition);
+                $complete = $batch?->completed_at !== null && ! in_array('snapshot_mismatch', array_column($auditResult['issues'], 'issue'), true);
+                $fetch = $batch === null || ($batch?->completed_at && $this->option('force'));
                 $leagueMissing = ! League::query()->where('external_id', $competition->leagueId)->exists();
                 $snapshotIds = $batch ? array_column(array_column($batch->payload, 'fixture'), 'id') : [];
                 $localIds = $competition->constrain(Fixture::query())->pluck('external_id')->all();
                 $calls = ($complete && ! $this->option('force')) ? 0 : (int) $fetch + (int) $leagueMissing;
                 $results[$competition->key()] = [
-                    ...$audit->inspect($competition), 'snapshot_imported' => $complete,
+                    ...$auditResult, 'snapshot_imported' => $complete,
                     'batch_id' => $batch?->id, 'resume_index' => $batch?->next_index,
                     'snapshot_fixture_count' => count($snapshotIds), 'missing_snapshot_fixture_ids' => array_values(array_diff($snapshotIds, $localIds)),
                     'unverified_local_fixture_ids' => array_values(array_diff($localIds, $snapshotIds)),
@@ -80,7 +82,8 @@ class MlData extends Command
             $seasons = range((int) $from, (int) $to);
         }
         if ($leagues === [] && $seasons === []) {
-            $pairs = config('api-football.ml_competitions');
+            $settings = DataSettings::get();
+            $pairs = isset($settings['history']) ? implode(',', $settings['history']) : config('api-football.ml_competitions');
             if (! is_string($pairs) || trim($pairs) === '') {
                 throw new InvalidArgumentException('Selecteer --league en --season of configureer ML_FOOTBALL_COMPETITIONS=39:2022.');
             }

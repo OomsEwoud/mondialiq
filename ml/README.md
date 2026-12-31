@@ -37,6 +37,7 @@ Historical dataset collection now has a separate manual Laravel workflow:
 before importing; the checkpoint table requires `php artisan migrate`.
 `python -m ml.coverage EXPORT` audits existing features without fitting models.
 `ml:export` also writes a `.summary.json` with counts, hashes and batch provenance.
+General exports exclude all import pairs. For verified snapshots add `--historical=39:2022` and repeat this option for each warmup pair.
 
 ## Setup
 

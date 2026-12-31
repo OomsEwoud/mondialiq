@@ -18,7 +18,12 @@ class ProfileUpdateRequest extends FormRequest
             ];
         }
 
-        return $this->profileRules($this->user()->id);
+        $rules = $this->profileRules($this->user()->id);
+        if ($this->input('email') !== $this->user()->email) {
+            $rules['current_password'] = ['required', 'string', 'current_password'];
+        }
+
+        return $rules;
     }
 
     private function isSocialOnlyAccount(): bool

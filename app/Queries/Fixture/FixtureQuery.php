@@ -3,6 +3,8 @@
 namespace App\Queries\Fixture;
 
 use App\Models\Fixture;
+use App\Services\Football\DataSettings;
+use App\Support\Competition\CompetitionContext;
 use Illuminate\Database\Eloquent\Builder;
 
 class FixtureQuery
@@ -44,7 +46,9 @@ class FixtureQuery
 
         $query = Fixture::query()
             ->whereIn('league_id', $this->leagueIds)
-            ->where('season', $this->season)
+            ->when(DataSettings::explicit(),
+                fn (Builder $query) => app(CompetitionContext::class)->configured($query),
+                fn (Builder $query) => $query->where('season', $this->season))
             ->with(['homeTeam', 'awayTeam', 'apiPrediction']);
 
         $query

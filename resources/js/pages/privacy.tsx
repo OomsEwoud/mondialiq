@@ -158,7 +158,7 @@ export default function Privacy() {
                                         Analytical cookies
                                     </h3>
                                     <p>
-                                        We use Atbound for statistical analysis
+                                        When enabled, Atbound provides analytics
                                         of visitor behavior. These cookies are
                                         only placed after you have actively
                                         given consent via the cookie banner.
@@ -186,7 +186,7 @@ export default function Privacy() {
                                         You can change or withdraw your cookie
                                         preferences at any time via the
                                         &quot;Cookie preferences&quot; button in
-                                        the footer of every page.
+                                        the footer when analytics is enabled.
                                     </p>
                                 </div>
                             </CardContent>
@@ -241,8 +241,9 @@ export default function Privacy() {
                                             4
                                         </span>
                                         <span>
-                                            You can have your account and data
-                                            deleted at any time.
+                                            Transfer or close groups you own
+                                            before deleting your account in
+                                            Settings.
                                         </span>
                                     </li>
                                     <li className="flex gap-3">

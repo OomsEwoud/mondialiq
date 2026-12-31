@@ -21,7 +21,7 @@ class CalculateRankingsAction
         $previousPredictionsCount = null;
 
         return $users->map(function (User $user) use (&$rank, &$offset, &$previousPoints, &$previousPredictionsCount) {
-            $points = $user->predictions_sum_points ?? 0;
+            $points = (int) ($user->predictions_sum_points ?? 0);
             $predictionsCount = $user->predictions_count ?? 0;
 
             if ($previousPoints === $points && $previousPredictionsCount === $predictionsCount) {

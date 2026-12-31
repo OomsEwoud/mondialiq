@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Http;
 
 test('the fixture data scheduler is registered with logging and the correct cadence', function () {
 
@@ -35,4 +36,16 @@ test('football phases replace overlapping legacy schedules', function () {
         ->and($football->first(fn ($event) => str_contains($event->command, 'sync pre-match'))->expression)->toBe('*/5 * * * *')
         ->and($football->first(fn ($event) => str_contains($event->command, 'sync post-match'))->expression)->toBe('*/5 * * * *')
         ->and($events->filter(fn ($event) => str_contains($event->command ?? '', 'app:add-fixture')))->toHaveCount(0);
+});
+
+test('automated forecasts are local and missing operational evidence fails health', function () {
+    $events = collect(app(Schedule::class)->events());
+    expect($events->contains(fn ($event) => str_contains($event->command ?? '', 'generate-ai-prediction')))->toBeFalse();
+    $event = $events->first(fn ($event) => str_contains($event->command ?? '', 'predictions:publish-local'));
+    expect($event->expression)->toBe('*/15 * * * *')->and($event->withoutOverlapping)->toBeTrue();
+    expect($events->first(fn ($event) => str_contains($event->command ?? '', 'app:add-odds'))->filtersPass(app()))->toBeFalse();
+    expect($events->contains(fn ($event) => str_contains($event->command ?? '', 'app:add-predictions')))->toBeTrue();
+    Http::preventStrayRequests();
+    $this->artisan('football:health')->assertFailed();
+    Http::assertNothingSent();
 });

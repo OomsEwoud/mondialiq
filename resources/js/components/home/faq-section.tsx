@@ -7,11 +7,11 @@ const faqs = [
     ],
     [
         'Welke competities zijn beschikbaar?',
-        'MondialiQ volgt 13 competities, waaronder de Jupiler Pro League, Premier League, Champions League, La Liga, Bundesliga en Serie A.',
+        'Onder Competities vind je de beschikbare wedstrijdkalenders per seizoen.',
     ],
     [
         'Hoe worden de AI-voorspellingen gemaakt?',
-        'MondialiQ combineert beschikbare wedstrijddata, recente vorm en statistische patronen om een verwachte uitslag en kansverdeling te berekenen.',
+        'Het lokale Poisson-model gebruikt eerdere eindstanden in hetzelfde seizoen. Na minstens tien duels schat het de kansen op thuiswinst, gelijkspel en uitwinst. Bij verouderde gegevens kan een voorspelling ontbreken.',
     ],
     [
         'Hoe betrouwbaar zijn de voorspellingen?',

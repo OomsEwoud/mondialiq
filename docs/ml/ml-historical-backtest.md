@@ -137,7 +137,7 @@ Gebruik een nieuwe uitvoermap per run. Vervang het exportpad door de uitvoer van
 Artisan; gebruik de gecontroleerde kickoff-timezone van de lokale import.
 
 ```powershell
-php artisan ml:export --kickoff-timezone=Europe/Brussels
+php artisan ml:export --kickoff-timezone=Europe/Brussels --historical=39:2022
 $export = 'storage/app/private/ml/fixtures-TIMESTAMP.jsonl'
 ml/.venv/Scripts/python -m ml.training $export --mode historical --target-season 2022 --audit-only --output ml/artifacts/historical-audit-UNIQUE
 ml/.venv/Scripts/python -m ml.training $export --mode historical --target-season 2022 --output ml/artifacts/historical-run-UNIQUE

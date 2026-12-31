@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Fixtures\Tables;
 
+use App\Filament\Resources\Fixtures\FixtureResource;
 use App\Models\Fixture;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
@@ -86,7 +87,7 @@ class FixturesTable
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
-                    DeleteBulkAction::make()
+                    DeleteBulkAction::make()->authorizeIndividualRecords(fn (Fixture $record): bool => FixtureResource::canDelete($record))
                         ->visible(fn () => Auth::user()?->hasRole('super_admin')),
                 ]),
             ]);

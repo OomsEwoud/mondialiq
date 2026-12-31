@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Scoreboard;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -43,7 +44,7 @@ test('profile information can be updated', function () {
         ->actingAs($user)
         ->patch(route('update-account'), [
             'name' => 'Test User',
-            'email' => 'test@example.com',
+            'email' => 'test@example.com', 'current_password' => 'password',
         ]);
 
     $response
@@ -134,7 +135,7 @@ test('user can delete their account', function () {
     $response = $this
         ->actingAs($user)
         ->delete(route('delete-account'), [
-            'password' => 'password',
+            'confirmation' => 'DELETE', 'password' => 'password',
         ]);
 
     $response
@@ -171,7 +172,8 @@ test('sso only user can delete their account without a password', function () {
 
     $response = $this
         ->actingAs($user)
-        ->delete(route('delete-account'));
+        ->withSession(['deletion_challenge' => ['user' => $user->id, 'email' => $user->email, 'expires' => now()->addMinute()->timestamp, 'hash' => Hash::make('12345678')]])
+        ->delete(route('delete-account'), ['confirmation' => 'DELETE', 'deletion_code' => '12345678']);
 
     $response
         ->assertSessionHasNoErrors()
@@ -179,4 +181,41 @@ test('sso only user can delete their account without a password', function () {
 
     $this->assertGuest();
     expect($user->fresh())->toBeNull();
+});
+
+test('sensitive changes require fresh proof and verified email', function () {
+    $user = User::factory()->create();
+    $this->actingAs($user)->patch(route('update-account'), ['name' => $user->name, 'email' => 'different@example.org'])->assertSessionHasErrors('current_password');
+    $this->delete(route('delete-account'), ['password' => 'password'])->assertSessionHasErrors('confirmation');
+    $user->forceFill(['password' => null, 'social_provider' => 'google', 'social_provider_id' => 'subject'])->save();
+    $this->delete(route('delete-account'), ['confirmation' => 'DELETE', 'deletion_code' => '12345678'])->assertSessionHasErrors('deletion_code');
+    $user->forceFill(['email_verified_at' => null])->save();
+    $this->post(route('send-deletion-code'))->assertRedirect(route('verification.notice'));
+    expect($user->fresh()->email)->toBe($user->email);
+});
+
+test('SSO codes are hashed short lived and consumed by the first attempt', function () {
+    $user = User::factory()->create(['password' => null, 'social_provider' => 'google', 'social_provider_id' => 'subject']);
+    $this->actingAs($user)->post(route('send-deletion-code'))->assertSessionHas('deletion_challenge');
+    $challenge = session('deletion_challenge');
+    expect($challenge['user'])->toBe($user->id)->and($challenge['hash'])->not->toBeNumeric();
+    $this->travel(6)->minutes();
+    $challenge['hash'] = Hash::make('12345678');
+    $this->withSession(['deletion_challenge' => $challenge])->delete(route('delete-account'), ['confirmation' => 'DELETE', 'deletion_code' => '12345678'])
+        ->assertSessionHasErrors('deletion_code')->assertSessionMissing('deletion_challenge');
+    expect($user->fresh())->not->toBeNull();
+});
+
+test('an owner cannot orphan a group by deleting their profile', function () {
+    $owner = User::factory()->create();
+    $board = Scoreboard::create(['name' => 'Transfer', 'code' => 'OWNER1', 'owner_id' => $owner->id]);
+    $this->actingAs($owner)->delete(route('delete-account'), ['password' => 'password', 'confirmation' => 'DELETE'])->assertSessionHasErrors('confirmation');
+    expect($board->fresh()->owner_id)->toBe($owner->id);
+});
+test('deleting a profile cleans its upload on the public disk', function () {
+    Storage::fake('public');
+    Storage::disk('public')->put('avatars/former.png', 'fixture');
+    $user = User::factory()->create(['avatar' => 'avatars/former.png', 'avatar_type' => 'upload']);
+    $this->actingAs($user)->delete(route('delete-account'), ['password' => 'password', 'confirmation' => 'DELETE'])->assertSessionHasNoErrors();
+    Storage::disk('public')->assertMissing('avatars/former.png');
 });

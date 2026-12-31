@@ -5,30 +5,71 @@ namespace App\Services\Prediction;
 use App\Enums\PredictionTypes;
 use App\Models\Fixture;
 use App\Models\Prediction;
+use App\Models\Scoreboard;
 use App\Models\ScoreboardPrediction;
 use App\Models\User;
+use App\Services\Football\DataSettings;
+use App\Support\Competition\CompetitionContext;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class UserPredictionService
 {
     public function store(Fixture $fixture, int $userId, array $data): Prediction
     {
-        $data['user_id'] = $userId;
+        return DB::transaction(function () use ($fixture, $userId, $data): Prediction {
+            // Acquire the per-user lock before any consistent read can pin an older InnoDB snapshot.
+            $user = User::query()->lockForUpdate()->findOrFail($userId);
+            $locked = Fixture::query()->lockForUpdate()->findOrFail($fixture->id);
+            $context = app(CompetitionContext::class);
+            $allowed = DataSettings::explicit() ? $context->configured(Fixture::query()) : $context->withoutArchive(Fixture::query());
+            if (! $allowed->whereKey($locked->id)->lockForUpdate()->first()) {
+                throw ValidationException::withMessages(['outcome' => 'Wedstrijd niet beschikbaar.']);
+            }
+            $prediction = Prediction::query()->lockForUpdate()->firstOrNew($this->predictionIdentity($locked, $userId));
+            if ($prediction->exists && ($prediction->source !== PredictionTypes::User || $prediction->hasAwardedPoints())) {
+                throw ValidationException::withMessages(['outcome' => 'Deze voorspelling is afgesloten.']);
+            }
+            if (isset($data['scoreboard_id'])) {
+                $board = Scoreboard::query()->lockForUpdate()->findOrFail($data['scoreboard_id']);
+                if (! $board->is_active || ! $board->users()->whereKey($userId)->lockForUpdate()->first()) {
+                    throw ValidationException::withMessages(['scoreboard_id' => 'Deze groep is niet beschikbaar.']);
+                }
+                if ($data['is_boosted'] ?? false) {
+                    $boosts = $board->scoreboardPredictions()
+                        ->join('predictions', 'predictions.id', '=', 'scoreboard_predictions.prediction_id')
+                        ->where('predictions.user_id', $userId)->where('scoreboard_predictions.is_boosted', true)
+                        ->lockForUpdate()->pluck('scoreboard_predictions.prediction_id');
+                    $existing = $prediction->exists && $boosts->contains($prediction->id);
+                    $levels = ['low' => 1, 'medium' => 2, 'high' => 3];
+                    if (! $board->boostedPredictionsEnabled() || (! $existing && $boosts->count() >= $board->boostedPredictionsLimit())
+                        || (! $existing && ($levels[$data['confidence'] ?? ''] ?? 0) < $levels[$board->boostedConfidenceThreshold()])) {
+                        throw ValidationException::withMessages(['is_boosted' => 'Deze boost is niet beschikbaar.']);
+                    }
+                }
+            }
+            $prediction->fill($this->predictionAttributes($locked, $data));
+            if (! $prediction->exists) {
+                $prediction->visibility = $user->preference()->lockForUpdate()->value('default_prediction_visibility') ?? 'public';
+            }
+            if (! $locked->acceptsPredictions()) {
+                throw ValidationException::withMessages(['outcome' => 'Voorspellen is gesloten.']);
+            }
+            $prediction->save();
+            $this->syncBoost($prediction, $data);
+            if (! $locked->acceptsPredictions()) {
+                throw ValidationException::withMessages(['outcome' => 'Voorspellen is gesloten.']);
+            }
 
-        $prediction = Prediction::query()->updateOrCreate(
-            $this->predictionIdentity($fixture, $userId),
-            $this->predictionAttributes($fixture, $data),
-        );
-
-        $this->syncBoost($prediction, $data);
-
-        return $prediction;
+            return $prediction;
+        }, 3);
     }
 
     private function syncBoost(Prediction $prediction, array $data): void
     {
         $scoreboardId = $data['scoreboard_id'] ?? null;
 
-        if ($scoreboardId === null) {
+        if ($scoreboardId === null || ! array_key_exists('is_boosted', $data)) {
             return;
         }
 
@@ -61,35 +102,11 @@ class UserPredictionService
         return [
             'winner_id' => $this->winnerId($fixture, $data['outcome']),
             'source' => PredictionTypes::User->value,
-            'visibility' => $this->defaultVisibility($data),
             'home_goals' => $homeScore,
             'away_goals' => $awayScore,
             'total_goals' => $this->totalGoals($homeScore, $awayScore),
             'confidence' => $data['confidence'] ?? null,
         ];
-    }
-
-    private function defaultVisibility(array $data): ?string
-    {
-        $explicitVisibility = $data['visibility'] ?? null;
-
-        if (in_array($explicitVisibility, ['public', 'private'], true)) {
-            return $explicitVisibility;
-        }
-
-        $userId = $data['user_id'] ?? null;
-
-        if ($userId === null) {
-            return null;
-        }
-
-        $user = User::query()->find($userId);
-
-        if ($user === null) {
-            return null;
-        }
-
-        return $user->userPreference()->default_prediction_visibility;
     }
 
     private function winnerId(Fixture $fixture, string $outcome): ?int

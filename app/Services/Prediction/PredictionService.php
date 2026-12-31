@@ -3,17 +3,25 @@
 namespace App\Services\Prediction;
 
 use App\Enums\PredictionTypes;
+use App\Models\Fixture;
 use App\Models\Prediction;
 use App\Models\Team;
+use Illuminate\Support\Facades\DB;
 
 class PredictionService
 {
-    public function storeApiPrediction(array $prediction, int $fixtureId): void
+    public function storeApiPrediction(array $prediction, int $fixtureId, ?string $observedAt, Fixture $expected): void
     {
-        Prediction::query()->updateOrCreate(
-            $this->predictionIdentity($fixtureId),
-            $this->predictionAttributes($this->apiPredictionPayload($prediction)),
-        );
+        DB::transaction(function () use ($prediction, $fixtureId, $observedAt, $expected) {
+            $game = Fixture::lockForUpdate()->findOrFail($fixtureId);
+            if ($observedAt === null || ! ForecastHistory::storeProvider($game, $expected, $observedAt, $prediction)) {
+                return;
+            }
+            Prediction::query()->updateOrCreate(
+                $this->predictionIdentity($fixtureId),
+                $this->predictionAttributes($this->apiPredictionPayload($prediction)),
+            );
+        }, 3);
     }
 
     private function apiPredictionPayload(array $prediction): array
@@ -63,6 +71,8 @@ class PredictionService
             return null;
         }
 
-        return (float) rtrim((string) $percentage, '%');
+        $value = is_scalar($percentage) ? rtrim((string) $percentage, '%') : '';
+
+        return is_numeric($value) && $value >= 0 && $value <= 100 ? (float) $value : null;
     }
 }

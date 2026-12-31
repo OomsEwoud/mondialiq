@@ -26,7 +26,8 @@ export default function PredictionScoreFields({
         <div className="grid gap-2.5">
             <div>
                 <h3 className="text-sm font-bold text-foreground">
-                    Score prediction (optional)
+                    Optional score · Without a score only the outcome counts.
+                    Vul beide velden in of laat beide leeg.
                 </h3>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
                     Add a score for extra points. Filling both scores updates

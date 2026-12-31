@@ -2,15 +2,20 @@ import { Link } from '@inertiajs/react';
 
 import AccuracySection from '@/components/home/accuracy-section';
 import CompetitionsSection from '@/components/home/competitions-section';
+import type { Competition } from '@/components/home/competitions-section';
 import FaqSection from '@/components/home/faq-section';
 import HowItWorksSection from '@/components/home/how-it-works-section';
 import MatchAnalysisSection from '@/components/home/match-analysis-section';
 import PredictionPreview from '@/components/home/prediction-preview';
 import PublicHeader from '@/components/home/public-header';
 import PageHead from '@/components/seo/page-head';
-import { matches, predictions } from '@/routes';
+import { matches, predictions, privacy } from '@/routes';
 
-export default function Home() {
+export default function Home({
+    competitions,
+}: {
+    competitions: Competition[];
+}) {
     return (
         <div className="min-h-screen bg-background font-sans text-foreground selection:bg-[#36a96b]/30">
             <PageHead
@@ -25,7 +30,7 @@ export default function Home() {
                         <div>
                             <div className="inline-flex items-center gap-2.5 text-[0.68rem] font-semibold tracking-[0.18em] text-text-secondary uppercase">
                                 <span className="size-1.5 rounded-full bg-[#36a96b]" />
-                                AI football intelligence · Seizoen 2026/27
+                                Voetbalvoorspellingen · 1X2
                             </div>
                             <h1 className="mt-7 max-w-3xl text-[clamp(2.75rem,6vw,5.5rem)] leading-[1.02] font-black tracking-[-0.065em] text-balance">
                                 Zie wat de cijfers verwachten{' '}
@@ -87,7 +92,7 @@ export default function Home() {
                 </section>
                 <HowItWorksSection />
                 <MatchAnalysisSection />
-                <CompetitionsSection />
+                <CompetitionsSection competitions={competitions} />
                 <AccuracySection />
                 <FaqSection />
                 <section className="border-t border-border-subtle px-5 py-20 text-center sm:px-8 sm:py-28">
@@ -114,6 +119,7 @@ export default function Home() {
                     <span className="font-semibold text-muted-foreground">
                         MondialiQ
                     </span>
+                    <a href={privacy.url()}>Privacy en cookies</a>
                     <span>
                         © {new Date().getFullYear()} · AI-inzichten voor
                         voetbalfans

@@ -33,7 +33,7 @@ class FootballApiStatus extends Command
             ['Gebruik', $quota?->remainingPercent() !== null ? number_format(100 - $quota->remainingPercent(), 1).'%' : 'onbekend'],
             ['Resterend percentage', $quota?->remainingPercent() !== null ? number_format($quota->remainingPercent(), 1).'%' : 'onbekend'],
             ['Effectief resterend (lokaal)', $budget->effectiveRemaining() ?? 'onbekend'],
-            ['Calls tot reserve', $budget->effectiveRemaining() !== null ? max(0, $budget->effectiveRemaining() - (int) config('api-football.quota.reserve', 500)) : 'onbekend'],
+            ['Calls tot reserve', $budget->effectiveRemaining() !== null ? max(0, $budget->effectiveRemaining() - $budget->summary()['reserve']) : 'onbekend'],
             ['Minuutlimiet', $quota?->minuteLimit ?? 'onbekend'],
             ['Minuut resterend', $quota?->minuteRemaining ?? 'onbekend'],
             ['Gemeten op (UTC)', $quota?->lastUpdatedAt->toIso8601String() ?? 'nog niet gemeten'],

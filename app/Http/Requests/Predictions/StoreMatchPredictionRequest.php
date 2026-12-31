@@ -19,8 +19,8 @@ class StoreMatchPredictionRequest extends FormRequest
     {
         return [
             'outcome' => ['required', Rule::in(['home', 'draw', 'away'])],
-            'home_score' => ['nullable', 'integer', 'min:0', 'max:99'],
-            'away_score' => ['nullable', 'integer', 'min:0', 'max:99'],
+            'home_score' => ['required_with:away_score', 'nullable', 'integer', 'min:0', 'max:99'],
+            'away_score' => ['required_with:home_score', 'nullable', 'integer', 'min:0', 'max:99'],
             'confidence' => ['nullable', Rule::in(['low', 'medium', 'high'])],
             'scoreboard_id' => ['nullable', 'integer', 'exists:scoreboards,id'],
             'is_boosted' => ['nullable', 'boolean'],
@@ -65,7 +65,7 @@ class StoreMatchPredictionRequest extends FormRequest
                         'This prediction can no longer be edited.',
                     );
                 }
-            } elseif ($fixture->hasStarted()) {
+            } elseif (! $fixture->acceptsPredictions()) {
                 $validator->errors()->add(
                     'outcome',
                     'Predictions are closed for matches that have already started.',

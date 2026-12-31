@@ -15,6 +15,7 @@ import type {
 } from '@/types/ai-ranking';
 
 export default function AiPerformance({
+    modelPerformance,
     summary,
     periodPerformance,
     dailyPerformance,
@@ -70,7 +71,7 @@ export default function AiPerformance({
                 variant="top-level"
                 eyebrow="MondialiQ AI · Performance"
                 title="AI Prestaties"
-                description="Eén prediction-engine, gevoed door voetbaldata, machine learning en voorspellingslogica. Volg de nauwkeurigheid en ontdek hoe de prestaties zich ontwikkelen."
+                description="Vergelijk vooraf gepubliceerde voorspellingen met de eindstand. De cijfers per model kunnen over verschillende wedstrijden gaan."
             />
             <AiPerformanceFilters
                 filters={filters}
@@ -110,6 +111,44 @@ export default function AiPerformance({
                         confidence={confidencePerformance}
                     />
                 </div>
+                <section className="space-y-3 rounded-xl border border-border-subtle p-4">
+                    <h2 className="font-semibold">
+                        Vooraf gepubliceerde modellen
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                        Alleen beoordeelde wedstrijden met volledige kansen en
+                        score. Geen backtests. Verschillende wedstrijden en
+                        kleine steekproeven beperken de vergelijking.
+                    </p>
+                    {modelPerformance.length === 0 && (
+                        <p>Nog geen geldige resultaten voor deze selectie.</p>
+                    )}
+                    {modelPerformance.map((m, i) => (
+                        <article
+                            key={i}
+                            className="border-t border-border-subtle pt-3 text-sm"
+                        >
+                            <h3 className="font-medium">
+                                {m.model} · {m.competition} · {m.season} · {m.n}{' '}
+                                wedstrijden
+                            </h3>
+                            <p>
+                                1X2 {(m.accuracy * 100).toFixed(1)}% · Exact{' '}
+                                {(m.exact * 100).toFixed(1)}% · Gemiddelde
+                                afwijking {m.mae} doelpunten per team
+                            </p>
+                            <p>
+                                Brier {m.brier} · Log loss {m.logLoss} ·
+                                Kalibratiefout {(m.ece * 100).toFixed(1)}{' '}
+                                procentpunt
+                            </p>
+                        </article>
+                    ))}
+                    <p className="text-xs text-muted-foreground">
+                        Bij Brier, log loss en kalibratiefout is lager beter.
+                        1X2 gebruikt de hoogste kans.
+                    </p>
+                </section>
                 <RecentPredictionPerformance
                     predictions={recentPredictions}
                     predictionType={filters.predictionType}

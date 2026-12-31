@@ -8,6 +8,7 @@ use App\Models\Player;
 use App\Models\PlayerFixtureStat;
 use App\Models\Prediction;
 use App\Models\Team;
+use App\Services\Prediction\AiPublication;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Collection;
@@ -18,6 +19,10 @@ class MatchDetailsResource extends JsonResource
     {
         $aiPrediction = $this->aiPredictionForResponse();
         $userPrediction = $this->userPredictionForResponse();
+        $proof = $aiPrediction?->ai_publication;
+        $verified = $aiPrediction && AiPublication::matches($aiPrediction, $proof, $this->kickoffAt(), [$this->home_team_id, $this->away_team_id])
+            && ! in_array($this->status_short, ['PST', 'CANC', 'ABD', 'AWD', 'WO'], true)
+            && (($proof['source'] ?? null) !== 'local' || (($proof['league_id'] ?? null) === $this->league_id && ($proof['season'] ?? null) === $this->season));
 
         return [
             'id' => $this->id,
@@ -33,6 +38,13 @@ class MatchDetailsResource extends JsonResource
             'status' => $this->status_long,
             'elapsedTime' => $this->elapsed_time,
             'score' => $this->scoreAttributes(),
+            'updatedAt' => $this->updated_at?->toISOString(),
+            'forecast' => $verified ? [
+                'model' => $aiPrediction->ai_publication['model'] ?? 'Onbekend',
+                'publishedAt' => $aiPrediction->ai_publication['published_at'] ?? null,
+                'home' => $aiPrediction->home_chance, 'draw' => $aiPrediction->draw_chance, 'away' => $aiPrediction->away_chance,
+                'score' => [$aiPrediction->home_goals, $aiPrediction->away_goals],
+            ] : null,
             'hasAiPrediction' => (bool) $aiPrediction,
             'userPrediction' => $this->userPredictionAttributes($userPrediction),
             'venue' => $this->venueAttributes(),

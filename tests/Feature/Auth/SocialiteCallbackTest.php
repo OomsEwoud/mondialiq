@@ -57,7 +57,7 @@ test('socialite callback without an authorization code redirects to login', func
 });
 
 test('socialite callback signs in an existing account without two factor authentication', function (string $providerName) {
-    $user = User::factory()->create();
+    $user = User::factory()->create(['social_provider' => $providerName, 'social_provider_id' => 'google-user-123']);
     $providerUser = (new SocialiteUser)->map([
         'id' => 'google-user-123',
         'name' => $user->name,
@@ -76,7 +76,7 @@ test('socialite callback signs in an existing account without two factor authent
 })->with(['google', 'facebook']);
 
 test('new social accounts land on dashboard', function (string $providerName) {
-    $providerUser = (new SocialiteUser)->map([
+    $providerUser = (new SocialiteUser)->setRaw(['email_verified' => true])->map([
         'id' => 'new-social-user',
         'name' => 'New User',
         'email' => 'new-user@example.com',
@@ -97,6 +97,7 @@ test('socialite login requires the configured second factor before authenticatin
     Event::fake([TwoFactorAuthenticationChallenged::class]);
     $user = User::factory()->create();
     $user->forceFill([
+        'social_provider' => 'google', 'social_provider_id' => 'google-user-123',
         'two_factor_secret' => encrypt('test-secret'),
         'two_factor_recovery_codes' => encrypt(json_encode(['recovery-code'])),
         'two_factor_confirmed_at' => now(),
@@ -128,3 +129,22 @@ test('socialite login requires the configured second factor before authenticatin
     $this->assertAuthenticatedAs($user);
     expect($user->fresh()->recoveryCodes())->not->toContain('recovery-code');
 });
+
+test('email alone cannot authenticate or attach a provider', function (?string $id, bool $verified) {
+    $user = User::factory()->create();
+    $identity = (new SocialiteUser)->setRaw(['email_verified' => $verified])->map(['id' => $id, 'email' => $user->email]);
+    Socialite::shouldReceive('driver->user')->once()->andReturn($identity);
+    $this->get(route('auth.callback', ['provider' => 'google', 'code' => 'test']))->assertSessionHasErrors('socialite');
+    $this->assertGuest();
+    expect($user->fresh()->social_provider_id)->toBeNull();
+    if (! $verified || ! $id) {
+        expect(session('social_link'))->toBeNull();
+
+        return;
+    }
+    $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password'])->assertSessionHasNoErrors();
+    $this->post(route('confirm-social-link'), ['confirm' => 1, 'current_password' => 'wrong'])->assertSessionHasErrors('current_password');
+    expect($user->fresh()->social_provider_id)->toBeNull();
+    $this->post(route('confirm-social-link'), ['confirm' => 1, 'current_password' => 'password'])->assertSessionHasNoErrors();
+    expect($user->fresh()->social_provider_id)->toBe($id);
+})->with([[null, true], ['subject', false], ['subject', true]]);

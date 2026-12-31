@@ -65,7 +65,7 @@ class ShowLeagueMembersController extends Controller
             'predictionsCount' => $user->predictions_count,
             'scoringPredictionsCount' => $user->scoring_predictions_count,
             'perfectPredictionsCount' => $user->perfect_predictions_count,
-            'totalPoints' => $user->predictions_sum_points ?? 0,
+            'totalPoints' => (int) ($user->predictions_sum_points ?? 0),
             'role' => $user->pivot->role ?? 'member',
             'joinedAt' => filled($user->pivot->joined_at)
                 ? Carbon::parse($user->pivot->joined_at)->toIso8601String()

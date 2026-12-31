@@ -1,20 +1,17 @@
 import { Link } from '@inertiajs/react';
 import { ArrowUpRight, Check, Gauge, Sparkles } from 'lucide-react';
-import ImageWithFallback from '@/components/ui/display/image-with-fallback';
 
 import { predictions } from '@/routes';
 
 const teams = [
     {
         name: 'Arsenal',
-        logo: 'https://media.api-sports.io/football/teams/42.png',
         goals: 2,
         probability: 48,
         xg: '1.9',
     },
     {
         name: 'Liverpool',
-        logo: 'https://media.api-sports.io/football/teams/40.png',
         goals: 1,
         probability: 25,
         xg: '1.2',
@@ -67,7 +64,7 @@ export default function PredictionPreview() {
                                     className="size-3.5"
                                     aria-hidden="true"
                                 />
-                                68% confidence
+                                48% thuiswinst
                             </span>
                         </div>
                         <div className="mt-4 flex h-2 overflow-hidden rounded-full bg-surface-interactive">
@@ -128,7 +125,7 @@ export default function PredictionPreview() {
                     href={predictions()}
                     className="group mt-6 flex min-h-14 items-center justify-between border-t border-border-strong bg-surface-interactive px-5 text-sm font-semibold text-foreground transition hover:bg-[#1c221e] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset sm:px-7"
                 >
-                    Bekijk volledige analyse
+                    Bekijk de voorspellingen
                     <ArrowUpRight
                         className="size-4 text-text-muted transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
                         aria-hidden="true"
@@ -143,11 +140,9 @@ function Team({ team }: { team: (typeof teams)[number] }) {
     return (
         <div className="flex min-w-0 flex-col items-center gap-2.5 text-center">
             <div className="flex size-14 items-center justify-center rounded-xl bg-crest-surface p-2 sm:size-18 sm:p-2.5">
-                <ImageWithFallback
-                    src={team.logo}
-                    alt=""
-                    className="size-full object-contain"
-                />
+                <span aria-hidden="true" className="font-bold text-background">
+                    {team.name.slice(0, 3).toUpperCase()}
+                </span>
             </div>
             <span className="truncate text-xs font-bold text-foreground sm:text-sm">
                 {team.name}

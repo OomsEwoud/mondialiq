@@ -26,11 +26,7 @@ class DashboardController extends Controller
 
     public function __invoke(Request $request): Response
     {
-        $leagueIds = League::query()
-            ->whereHas('fixtures', fn (Builder $query) => $query
-                ->where('season', $this->competitionContext->season()))
-            ->pluck('id')
-            ->all();
+        $leagueIds = $this->competitionContext->leagueIds();
 
         $upcomingFixtures = $this->fixtureQuery('upcoming', $leagueIds)
             ->with(['league:id,name,logo_url', 'aiPrediction.winner'])

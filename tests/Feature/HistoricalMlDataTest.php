@@ -3,12 +3,15 @@
 use App\Models\Fixture;
 use App\Models\League;
 use App\Models\MlImportBatch;
+use App\Models\User;
 use App\Services\Apis\FootballApiBudget;
+use App\Services\Fixture\FixtureService;
 use App\Services\Football\CompetitionConfig;
 use App\Services\MachineLearning\FixtureDatasetExporter;
 use App\Services\MachineLearning\HistoricalDataAudit;
 use App\Services\MachineLearning\HistoricalDataImporter;
 use App\Services\MachineLearning\HistoricalFixtureContract;
+use App\Support\Competition\CompetitionContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -144,8 +147,8 @@ test('historical export has chronological rows stable fingerprint and provenance
     Http::fake(['*' => Http::response(mlHistoricalResponse([$later, mlHistoricalPayload()]))]);
     $this->artisan('ml:data import')->assertSuccessful();
     $exporter = app(FixtureDatasetExporter::class);
-    $a = $exporter->export('Europe/Brussels');
-    $b = $exporter->export('Europe/Brussels');
+    $a = $exporter->export('Europe/Brussels', ['39:2022']);
+    $b = $exporter->export('Europe/Brussels', ['39:2022']);
     $summary = json_decode(file_get_contents($a.'.summary.json'), true);
     $lines = file($a, FILE_IGNORE_NEW_LINES);
     expect($summary['dataset_rows_sha256'])->toBe(json_decode(file_get_contents($b.'.summary.json'), true)['dataset_rows_sha256'])
@@ -179,7 +182,11 @@ test('historical provider error and rate limit do not save completion markers', 
     Http::fake(['*' => Http::response(['errors' => ['message' => 'Unavailable'], 'response' => []], $status, ['Retry-After' => '60'])]);
     $this->artisan('ml:data import')->assertFailed();
     expect(MlImportBatch::count())->toBe(0)->and(Fixture::count())->toBe(0);
-    Http::assertSentCount($status === 500 ? 2 : 1);
+    // Retry-After also applies to temporary server failures.
+    Http::assertSentCount(1);
+    if ($status !== 200) {
+        expect(app(FootballApiBudget::class)->available())->toBeFalse();
+    }
 })->with([429, 500, 200]);
 
 test('historical snapshot checksum survives JSON object key reordering', function () {
@@ -190,4 +197,57 @@ test('historical snapshot checksum survives JSON object key reordering', functio
     expect($contract->checksum([$row]))->toBe($contract->checksum([$reordered]));
     $reordered['goals']['home'] = 9;
     expect($contract->checksum([$row]))->not->toBe($contract->checksum([$reordered]));
+});
+
+test('a changed score with identical id and a partial batch block historical exports', function () {
+    Http::fake(['*' => Http::response(mlHistoricalResponse([mlHistoricalPayload()]))]);
+    $pair = new CompetitionConfig(39, 2022);
+    $importer = app(HistoricalDataImporter::class);
+    $importer->run($pair);
+    Fixture::first()->update(['fulltime_home_goals' => 4]);
+    expect(fn () => $importer->run($pair))->toThrow(RuntimeException::class, 'Snapshot mismatch');
+    expect(array_column(app(HistoricalDataAudit::class)->inspect($pair)['issues'], 'issue'))->toContain('snapshot_mismatch');
+    $this->artisan('ml:export --kickoff-timezone=Europe/Brussels --historical=39:2022')->assertFailed();
+    MlImportBatch::first()->update(['completed_at' => null]);
+    $this->artisan('ml:export --kickoff-timezone=Europe/Brussels --historical=39:2022')->assertFailed();
+    $path = app(FixtureDatasetExporter::class)->export('Europe/Brussels');
+    expect(json_decode(file_get_contents($path.'.summary.json'), true))->toMatchArray(['fixtures' => 0, 'excluded_fixtures' => 1]);
+});
+
+test('active pairs and fixtures with predictions are protected', function () {
+    config(['api-football.competitions' => '39:2022']);
+    $pair = new CompetitionConfig(39, 2022);
+    $importer = app(HistoricalDataImporter::class);
+    expect(fn () => $importer->run($pair))->toThrow(RuntimeException::class, 'active competition');
+    Http::assertNothingSent();
+    config(['api-football.competitions' => '39:2026']);
+    Http::fake(['*' => Http::response(mlHistoricalResponse([mlHistoricalPayload()]))]);
+    $importer->run($pair);
+    $game = Fixture::sole();
+    $game->update(['status_short' => 'NS', 'fulltime_home_goals' => null]);
+    $pick = $game->predictions()->create(['source' => 'user', 'user_id' => User::factory()->create()->id, 'points' => 11]);
+    expect(fn () => $importer->run($pair, true))->toThrow(RuntimeException::class, 'existing predictions');
+    expect($pick->fresh()->points)->toBe(11)->and($pick->fresh()->points_awarded_at)->toBeNull()->and($game->fresh()->status_short)->toBe('NS');
+});
+
+test('a missing non final score stays unknown and a changed prefix cannot finish a resume', function () {
+    $row = mlHistoricalPayload(status: 'PST');
+    unset($row['score']);
+    Http::fake(['*' => Http::response(mlHistoricalResponse([$row]))]);
+    $importer = app(HistoricalDataImporter::class);
+    $pair = new CompetitionConfig(39, 2022);
+    $importer->run($pair);
+    expect(Fixture::sole()->fulltime_home_goals)->toBeNull();
+    MlImportBatch::sole()->update(['completed_at' => null]);
+    Fixture::sole()->update(['status_short' => 'NS']);
+    expect(fn () => $importer->run($pair))->toThrow(RuntimeException::class, 'Snapshot mismatch');
+    expect(MlImportBatch::sole()->completed_at)->toBeNull();
+});
+
+test('an archive pair stays outside operational writes even when selection changes', function () {
+    Http::fake(['*' => Http::response(mlHistoricalResponse([mlHistoricalPayload()]))]);
+    app(HistoricalDataImporter::class)->run(new CompetitionConfig(39, 2022));
+    config(['api-football.competitions' => '39:2022']);
+    expect(fn () => app(FixtureService::class)->storeFixtures([mlHistoricalPayload()]))->toThrow(RuntimeException::class, 'Archive pair');
+    expect(app(CompetitionContext::class)->leagueIds())->toBe([]);
 });

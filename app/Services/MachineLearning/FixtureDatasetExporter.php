@@ -2,6 +2,7 @@
 
 namespace App\Services\MachineLearning;
 
+use App\Services\Football\CompetitionConfig;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Filesystem\Filesystem;
@@ -11,11 +12,37 @@ class FixtureDatasetExporter
 {
     public function __construct(
         private readonly DatabaseManager $database,
-        private readonly Filesystem $files,
+        private readonly HistoricalManifest $manifest, private readonly HistoricalDataImporter $importer, private readonly Filesystem $files,
     ) {}
 
-    public function export(string $kickoffTimezone): string
+    public function export(string $kickoffTimezone, array $historical = []): string
     {
+        return $this->database->transaction(fn () => $this->writeDataset($kickoffTimezone, $historical));
+    }
+
+    private function writeDataset(string $kickoffTimezone, array $historical): string
+    {
+        $query = $this->database->table('fixtures');
+        $provenance = [];
+        if ($historical) {
+            if ($kickoffTimezone !== 'Europe/Brussels' || in_array('', $historical, true)) {
+                throw new RuntimeException('Historical exports require explicit pairs and Europe/Brussels.');
+            }
+            $ids = [];
+            foreach (CompetitionConfig::configured(implode(',', $historical)) as $pair) {
+                $this->manifest->assertOffline($pair);
+                $batch = $this->importer->latest($pair) ?? throw new RuntimeException('No snapshot for '.$pair->key());
+                $selected = $this->manifest->verifiedIds($pair, $batch);
+                $provenance[] = $batch->except(['payload']) + ['fixture_ids' => $selected];
+                $ids = array_merge($ids, $selected);
+            }
+            $query->whereIntegerInRaw('id', $ids);
+        } elseif ($this->database->getSchemaBuilder()->hasTable('ml_import_batches')) {
+            $query->whereNotExists(fn ($q) => $q->selectRaw('1')->from('ml_import_batches as b')
+                ->join('leagues as l', 'l.external_id', '=', 'b.provider_league_id')
+                ->whereColumn('l.id', 'fixtures.league_id')->whereColumn('b.season', 'fixtures.season'));
+        }
+        $excluded = $this->database->table('fixtures')->count() - (clone $query)->count();
         $directory = storage_path('app/private/ml');
         $this->files->ensureDirectoryExists($directory, 0700);
         $path = $directory.'/fixtures-'.CarbonImmutable::now('UTC')->format('Ymd-His-u').'.jsonl';
@@ -27,13 +54,13 @@ class FixtureDatasetExporter
 
         try {
             $this->write($stream, [
-                'schema_version' => 1,
+                'schema_version' => 1, 'selection' => $historical ? 'verified-historical' : 'exclude-import-pairs', 'batches' => array_column($provenance, 'id'),
                 'exported_at' => CarbonImmutable::now('UTC')->toIso8601String(),
                 'kickoff_timezone' => $kickoffTimezone,
                 'availability_policy' => 'latest-recorded-state-v1',
             ]);
 
-            $fixtures = $this->database->table('fixtures')->select([
+            $fixtures = $query->select([
                 'id', 'external_id', 'league_id', 'season', 'home_team_id', 'away_team_id',
                 'match_date', 'status_short', 'fulltime_home_goals', 'fulltime_away_goals',
                 'created_at', 'updated_at', 'fixture_basics_synced_at',
@@ -77,10 +104,12 @@ class FixtureDatasetExporter
                 'first_kickoff' => $first, 'last_kickoff' => $last, 'dataset_rows_sha256' => hash_final($hash),
                 'sha256' => hash_file('sha256', $path), 'bytes' => filesize($path),
                 'fingerprint_contract' => 'sha256 of chronological JSON rows plus LF, excludes header/footer',
-                'provenance' => $this->database->getSchemaBuilder()->hasTable('ml_import_batches')
-                    ? $this->database->table('ml_import_batches')->orderBy('id')->get(['id', 'provider_league_id', 'season', 'provider', 'endpoint', 'schema_version', 'payload_sha256', 'fetched_at', 'completed_at'])->all() : [],
+                'provenance' => $provenance, 'excluded_fixtures' => $excluded, 'exclusion_reason' => $historical ? 'outside_selected_snapshots' : 'reserved_import_pairs', 'season_completeness' => 'unknown_without_trusted_expected_schedule',
             ];
-            $this->files->put($path.'.summary.json', json_encode($summary, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            $metadata = json_encode($summary, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+            if ($this->files->put($path.'.summary.json', $metadata) !== strlen($metadata)) {
+                throw new RuntimeException('Incomplete export manifest.');
+            }
         } finally {
             fclose($stream);
         }

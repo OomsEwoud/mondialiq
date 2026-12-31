@@ -122,7 +122,7 @@ class ShowLeagueMemberPredictionsController extends Controller
                 ->where('predictions.source', 'user')
                 ->when(! $canViewPrivate, fn ($q) => $q->where('predictions.visibility', 'public'))
                 ->count(),
-            'totalPoints' => \DB::table('scoreboard_predictions')
+            'totalPoints' => (int) \DB::table('scoreboard_predictions')
                 ->join('predictions', 'predictions.id', '=', 'scoreboard_predictions.prediction_id')
                 ->where('scoreboard_predictions.scoreboard_id', $scoreboard->id)
                 ->where('predictions.user_id', $user->id)

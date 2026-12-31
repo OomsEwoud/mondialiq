@@ -5,6 +5,7 @@ namespace App\Services\Fixture;
 use App\Models\Country;
 use App\Models\Fixture;
 use App\Models\League;
+use App\Models\MlImportBatch;
 use App\Models\Referee;
 use App\Models\Team;
 use App\Models\Venue;
@@ -21,13 +22,28 @@ class FixtureService
 
     public function storeFixtures(array $fixtures, bool $protectHistoricalResults = false): array
     {
+        $archivePairs = $protectHistoricalResults ? [] : MlImportBatch::query()->distinct()->get(['provider_league_id', 'season'])
+            ->mapWithKeys(fn ($batch) => [$batch->provider_league_id.':'.$batch->season => true])->all();
         $leagueIds = League::query()->pluck('id', 'external_id');
         $stats = ['imported' => 0, 'skipped' => 0, 'lazy_teams_created' => 0];
 
         foreach ($fixtures as $fixture) {
+            if (isset($archivePairs[data_get($fixture, 'league.id').':'.data_get($fixture, 'league.season')])) {
+                throw new \RuntimeException('Archive pair excluded from operational sync.');
+            }
             DB::transaction(function () use ($fixture, $leagueIds, &$stats, $protectHistoricalResults): void {
                 $existing = Fixture::query()->where('external_id', data_get($fixture, 'fixture.id'))->lockForUpdate()->first();
+                if (! $protectHistoricalResults && $existing && $existing->predictions()->exists()
+                    && ($existing->league_id !== ($leagueIds[data_get($fixture, 'league.id')] ?? null)
+                        || $existing->season !== (int) data_get($fixture, 'league.season')
+                        || $existing->homeTeam->external_id != data_get($fixture, 'teams.home.id')
+                        || $existing->awayTeam->external_id != data_get($fixture, 'teams.away.id'))) {
+                    throw new \RuntimeException('Fixture identity conflict for protected match '.$existing->id);
+                }
                 if ($protectHistoricalResults && $existing !== null) {
+                    if ($existing->predictions()->exists()) {
+                        throw new \RuntimeException('Historical fixture has existing predictions: '.$existing->external_id);
+                    }
                     $sameIdentity = $existing->league_id === ($leagueIds[data_get($fixture, 'league.id')] ?? null)
                         && $existing->season === data_get($fixture, 'league.season')
                         && $existing->homeTeam->external_id == data_get($fixture, 'teams.home.id')
@@ -65,7 +81,9 @@ class FixtureService
                     $this->fixtureAttributes($fixture, $identity),
                 );
 
-                $this->scoreUserPredictions($storedFixture);
+                if (! $protectHistoricalResults) {
+                    $this->scoreUserPredictions($storedFixture);
+                }
                 $stats['imported']++;
             });
         }
@@ -81,7 +99,7 @@ class FixtureService
         $homeTeam = $this->resolveTeamFromPayload(data_get($fixture, 'teams.home'));
         $awayTeam = $this->resolveTeamFromPayload(data_get($fixture, 'teams.away'));
 
-        if (! is_numeric($externalId) || $leagueId === null || $homeTeam === null || $awayTeam === null) {
+        if (! is_numeric($externalId) || $homeTeam?->id === $awayTeam?->id || $leagueId === null || $homeTeam === null || $awayTeam === null) {
             return null;
         }
 
@@ -162,12 +180,12 @@ class FixtureService
             'referee_id' => $this->resolveReferee(data_get($fixture, 'fixture', [])),
             'round_name' => data_get($fixture, 'league.round'),
             'season' => data_get($fixture, 'league.season'),
-            'match_date' => Carbon::parse(data_get($fixture, 'fixture.date')),
+            'match_date' => Carbon::parse(data_get($fixture, 'fixture.date'), 'Europe/Brussels')->setTimezone('Europe/Brussels'),
             'status_short' => data_get($fixture, 'fixture.status.short'),
             'status_long' => data_get($fixture, 'fixture.status.long'),
             'elapsed_time' => data_get($fixture, 'fixture.status.elapsed'),
             ...$this->scoreAttributes($fixture),
-            'result' => $this->calculateResult(data_get($fixture, 'score.fulltime', [])),
+            'result' => $this->calculateResult(data_get($fixture, 'score.fulltime') ?? []),
             'fixture_basics_synced_at' => now('UTC'),
         ];
     }

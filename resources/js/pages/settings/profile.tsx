@@ -1,5 +1,10 @@
+import { Form } from '@inertiajs/react';
+import ConfirmSocialLinkController from '@/actions/App/Http/Controllers/Settings/ConfirmSocialLinkController';
 import EditAccountController from '@/actions/App/Http/Controllers/Settings/EditAccountController';
+import InputError from '@/components/forms/input-error';
 import PageHead from '@/components/seo/page-head';
+import { Button } from '@/components/ui/forms/button';
+import { Input } from '@/components/ui/forms/input';
 import DeleteUser from '@/components/user/delete-user';
 import TwoFactorSettings from '@/components/user/two-factor-settings';
 import UpdatePasswordForm from '@/components/user/update-password-form';
@@ -7,6 +12,7 @@ import UpdateProfileInformationForm from '@/components/user/update-profile-infor
 import type { AccountUser } from '@/types';
 
 type Props = {
+    pendingGoogleLink: boolean;
     accountUser: AccountUser;
     mustVerifyEmail: boolean;
     status?: string;
@@ -16,6 +22,7 @@ type Props = {
 };
 
 export default function Profile({
+    pendingGoogleLink,
     accountUser,
     mustVerifyEmail,
     status,
@@ -36,6 +43,40 @@ export default function Profile({
             />
 
             <div className="min-w-0 space-y-6">
+                {pendingGoogleLink && (
+                    <Form
+                        {...ConfirmSocialLinkController.form()}
+                        resetOnError
+                        resetOnSuccess
+                    >
+                        {({ errors, processing }) => (
+                            <div className="grid gap-3">
+                                <label>
+                                    <input
+                                        required
+                                        type="checkbox"
+                                        name="confirm"
+                                    />{' '}
+                                    Ik wil Google koppelen aan {user.email}
+                                </label>
+                                <InputError message={errors.confirm} />
+                                <label>
+                                    Huidig wachtwoord
+                                    <Input
+                                        required
+                                        type="password"
+                                        autoComplete="current-password"
+                                        name="current_password"
+                                    />
+                                </label>
+                                <InputError message={errors.current_password} />
+                                <Button disabled={processing}>
+                                    Google koppelen
+                                </Button>
+                            </div>
+                        )}
+                    </Form>
+                )}
                 <UpdateProfileInformationForm
                     user={user}
                     isSsoOnly={isSsoOnly}

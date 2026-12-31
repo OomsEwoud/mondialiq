@@ -7,7 +7,7 @@ const steps = [
     [
         '02',
         'Bekijk de AI-voorspelling',
-        'Zie de verwachte score, winstkansen, expected goals en modelconfidence.',
+        'Bekijk de verwachte score en de kans op elke uitkomst.',
     ],
     [
         '03',

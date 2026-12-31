@@ -16,6 +16,9 @@ class TransferLeagueOwnershipController extends Controller
     {
         DB::transaction(function () use ($request, $scoreboard, $member): void {
             $previousOwnerId = $request->user()->id;
+            $member = User::lockForUpdate()->findOrFail($member->id);
+            $scoreboard = Scoreboard::lockForUpdate()->findOrFail($scoreboard->id);
+            abort_if($member->is_system_user || $scoreboard->owner_id !== $previousOwnerId || ! $scoreboard->users()->whereKey($member->id)->lockForUpdate()->first(), 403);
 
             $scoreboard->update([
                 'owner_id' => $member->id,

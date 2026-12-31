@@ -9,6 +9,7 @@ use App\Models\ScoreboardPrediction;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Prediction\PredictionScoreService;
+use App\Services\Prediction\UserPredictionScoringService;
 use Carbon\CarbonImmutable;
 
 beforeEach(function () {
@@ -72,11 +73,11 @@ test('a scoreboard has default scoring rules', function () {
         'code' => 'TEST123',
     ]);
 
-    expect($scoreboard->scoringRule('exact_score_points'))->toBe(10)
-        ->and($scoreboard->scoringRule('correct_result_points'))->toBe(5)
-        ->and($scoreboard->scoringRule('correct_goal_difference_points'))->toBe(3)
-        ->and($scoreboard->scoringRule('correct_home_goals_points'))->toBe(1)
-        ->and($scoreboard->scoringRule('correct_away_goals_points'))->toBe(1)
+    expect($scoreboard->scoringRule('exact_score_points'))->toBe(20)
+        ->and($scoreboard->scoringRule('correct_result_points'))->toBe(8)
+        ->and($scoreboard->scoringRule('correct_goal_difference_points'))->toBe(4)
+        ->and($scoreboard->scoringRule('correct_home_goals_points'))->toBe(3)
+        ->and($scoreboard->scoringRule('correct_away_goals_points'))->toBe(3)
         ->and($scoreboard->scoringRule('boosted_predictions_enabled'))->toBe(false)
         ->and($scoreboard->scoringRule('boosted_predictions_limit'))->toBe(3)
         ->and($scoreboard->scoringRule('boosted_confidence_threshold'))->toBe('low')
@@ -297,8 +298,8 @@ test('boosted predictions can be enabled and disabled per leaderboard', function
 });
 
 test('user cannot exceed boosted prediction limit', function () {
-    $fixture1 = createScoringFixture();
-    $fixture2 = createScoringFixture();
+    $fixture1 = createScoringFixture(['status_short' => 'NS', 'status_long' => 'Not Started']);
+    $fixture2 = createScoringFixture(['status_short' => 'NS', 'status_long' => 'Not Started']);
     $scoreboard = Scoreboard::query()->create([
         'name' => 'Boost League',
         'code' => 'BOOST1',
@@ -334,7 +335,7 @@ test('user cannot exceed boosted prediction limit', function () {
         ]);
     }
 
-    $fixture3 = createScoringFixture();
+    $fixture3 = createScoringFixture(['status_short' => 'NS', 'status_long' => 'Not Started']);
 
     $this
         ->actingAs($user)
@@ -606,7 +607,7 @@ test('prediction score service supports custom scoring rules', function () {
 
 test('user prediction service stores boost status for a scoreboard', function () {
     $user = User::factory()->create();
-    $fixture = createScoringFixture();
+    $fixture = createScoringFixture(['status_short' => 'NS', 'status_long' => 'Not Started']);
     $scoreboard = Scoreboard::query()->create([
         'name' => 'Boost League',
         'code' => 'BOOST1',
@@ -655,7 +656,7 @@ test('user prediction service stores boost status for a scoreboard', function ()
 
 test('editing a prediction preserves existing boost status', function () {
     $user = User::factory()->create();
-    $fixture = createScoringFixture();
+    $fixture = createScoringFixture(['status_short' => 'NS', 'status_long' => 'Not Started']);
     $scoreboard = Scoreboard::query()->create([
         'name' => 'Boost League',
         'code' => 'BOOST1',
@@ -710,7 +711,7 @@ test('editing a prediction preserves existing boost status', function () {
 
 test('user can unboost a prediction', function () {
     $user = User::factory()->create();
-    $fixture = createScoringFixture();
+    $fixture = createScoringFixture(['status_short' => 'NS', 'status_long' => 'Not Started']);
     $scoreboard = Scoreboard::query()->create([
         'name' => 'Boost League',
         'code' => 'BOOST1',
@@ -757,4 +758,68 @@ test('user can unboost a prediction', function () {
         ->first();
 
     expect($scoreboardPrediction->is_boosted)->toBe(false);
+});
+
+test('outcome only never manufactures a perfect nil draw and repairs frozen awards once', function (bool $draw) {
+    $fixture = createScoringFixture(['fulltime_home_goals' => 0, 'fulltime_away_goals' => 0]);
+    $pick = createScoringPrediction($fixture, ['winner_id' => $draw ? null : $fixture->home_team_id, 'home_goals' => null, 'away_goals' => null, 'confidence' => 'high']);
+    $board = Scoreboard::create(['name' => 'Frozen', 'code' => 'FROZEN', 'scoring_rules' => ['correct_result_points' => 7, 'boosted_predictions_enabled' => true]]);
+    $board->users()->attach($pick->user_id);
+    $record = $board->scoreboardPredictions()->create(['prediction_id' => $pick->id, 'is_boosted' => true]);
+    $service = app(UserPredictionScoringService::class);
+    expect($service->previewPoints($fixture, $pick))->toBe($draw ? 8 : 0);
+    $service->scoreFixture($fixture);
+    expect($pick->fresh()->points)->toBe($draw ? 8 : 0)->and($record->fresh()->points)->toBe($draw ? 9 : 0)
+        ->and($board->rankedUsers()->first()->perfect_predictions_count)->toBe(0);
+    $record->delete();
+    $board->update(['scoring_rules' => ['correct_result_points' => 1]]);
+    expect($service->repairMissingAwards())->toBe(1)->and($service->repairMissingAwards())->toBe(0)
+        ->and($board->scoreboardPredictions()->sole()->points)->toBe($draw ? 9 : 0);
+})->with([true, false]);
+
+test('a group write failure rolls back global awards and retry succeeds', function () {
+    $game = createScoringFixture();
+    $pick = createScoringPrediction($game);
+    $board = Scoreboard::create(['name' => 'Atomic', 'code' => 'ATOMIC']);
+    $board->users()->attach($pick->user_id);
+    $fail = true;
+    ScoreboardPrediction::creating(function () use (&$fail) {
+        if ($fail) {
+            $fail = false;
+            throw new RuntimeException('interrupted');
+        }
+    });
+    $service = app(UserPredictionScoringService::class);
+    expect(fn () => $service->scoreFixture($game))->toThrow(RuntimeException::class, 'interrupted');
+    expect($pick->fresh()->points_awarded_at)->toBeNull()->and($service->scoreFixture($game)['scored'])->toBe(1)
+        ->and($board->scoreboardPredictions()->count())->toBe(1);
+});
+
+test('rejects a partial score including zero', function () {
+    $game = createScoringFixture(['status_short' => 'NS']);
+    $this->actingAs(User::factory()->create())->post(route('matches.prediction.store', $game), ['outcome' => 'home', 'away_score' => 0])->assertSessionHasErrors('home_score');
+    expect($game->predictions()->count())->toBe(0);
+});
+
+test('v2 uses frozen exactness and awards only memberships before kickoff', function () {
+    $game = createScoringFixture();
+    $pick = createScoringPrediction($game, ['home_goals' => 2, 'away_goals' => 1]);
+    $board = Scoreboard::create(['name' => 'Early', 'code' => 'EARLY']);
+    $late = Scoreboard::create(['name' => 'Late', 'code' => 'LATE']);
+    $board->users()->attach($pick->user_id, ['joined_at' => '2026-06-12 17:59:59']);
+    $late->users()->attach($pick->user_id, ['joined_at' => '2026-06-12 18:00:00']);
+    app(UserPredictionScoringService::class)->scoreFixture($game);
+    $game->update(['fulltime_home_goals' => 3]);
+    expect($board->rankedUsers()->sole()->perfect_predictions_count)->toBe(1)
+        ->and($late->rankedUsers()->sole()->predictions_count)->toBe(0)
+        ->and($pick->fresh()->points)->toBe(20);
+});
+
+test('comparison reports changed positions without modifying legacy rules or awards', function () {
+    $board = Scoreboard::create(['name' => 'Legacy', 'code' => 'OLDRANK']);
+    $board->forceFill(['ranking_version' => 1])->save();
+    $pick = createScoringPrediction(createScoringFixture());
+    $board->users()->attach([$pick->user_id, User::factory()->create()->id]);
+    $this->artisan('predictions:compare-rankings', ['--board' => (string) $board->id])->expectsOutput("Groep {$board->id} | gewijzigde posities 1")->assertSuccessful();
+    expect($board->fresh()->ranking_version)->toBe(1)->and($pick->fresh()->points_awarded_at)->toBeNull()->and($board->scoreboardPredictions()->count())->toBe(0);
 });

@@ -132,7 +132,7 @@ class LeagueShowService
             'predictionsCount' => $user->predictions_count,
             'scoringPredictionsCount' => $user->scoring_predictions_count,
             'perfectPredictionsCount' => $user->perfect_predictions_count,
-            'totalPoints' => $user->predictions_sum_points ?? 0,
+            'totalPoints' => (int) ($user->predictions_sum_points ?? 0),
             'isCurrentUser' => $user->id === $currentUser->id,
             'isOwner' => $user->id === $scoreboard->owner_id,
             'canBeManaged' => $user->id !== $scoreboard->owner_id,

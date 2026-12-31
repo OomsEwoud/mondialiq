@@ -2,6 +2,8 @@
 
 return [
 
+    'atbound' => ['site' => env('ATBOUND_SITE_ID')],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services

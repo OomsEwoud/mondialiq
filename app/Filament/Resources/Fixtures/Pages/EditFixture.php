@@ -30,7 +30,7 @@ class EditFixture extends EditRecord
     {
         return [
             DeleteAction::make()
-                ->visible(fn (): bool => FixtureResource::userIsSuperAdmin()),
+                ->visible(fn (): bool => FixtureResource::canDelete($this->getRecord())),
         ];
     }
 

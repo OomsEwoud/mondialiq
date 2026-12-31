@@ -5,12 +5,13 @@ namespace App\Http\Controllers\Socialite;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Socialite\Concerns\HandlesSocialiteProviders;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Laravel\Fortify\Events\TwoFactorAuthenticationChallenged;
-use Laravel\Socialite\Contracts\User as SocialiteUser;
 use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\InvalidStateException;
 
 class CallbackController extends Controller
 {
@@ -19,29 +20,57 @@ class CallbackController extends Controller
     public function __invoke(Request $request, string $provider): RedirectResponse
     {
         $this->ensureSupportedProvider($provider);
+        $request->session()->forget(['social_link', 'login.id', 'login.remember']);
 
         if ($redirect = $this->failedCallbackRedirect($request, $provider)) {
             return $redirect;
         }
 
-        $newUser = Socialite::driver($provider)->user();
-        $email = $newUser->getEmail();
-
-        abort_if(blank($email), 422, 'No email address was returned by the social provider.');
-
-        $user = $this->resolveUser($newUser, $provider, $email);
-
-        if ($user->is_system_user) {
-            return to_route('login')->withErrors([
-                'socialite' => 'This account cannot be used for login.',
-            ]);
+        try {
+            $identity = Socialite::driver($provider)->user();
+        } catch (InvalidStateException) {
+            return to_route('login')->withErrors(['socialite' => 'De aanmelding is verlopen. Probeer opnieuw.']);
+        }
+        $id = trim((string) $identity->getId());
+        $email = trim((string) $identity->getEmail());
+        if ($id === '' || strlen($id) > 255 || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            return to_route('login')->withErrors(['socialite' => 'De aanbieder gaf geen geldige identiteit terug.']);
         }
 
-        if (! $user->exists) {
-            $user->password = null;
+        $user = User::where('social_provider', $provider)->where('social_provider_id', $id)->first();
+        if ($user && ($user->is_system_user || ! hash_equals((string) $user->social_provider_id, $id))) {
+            return to_route('login')->withErrors(['socialite' => 'Deze identiteit is niet beschikbaar.']);
         }
+        if (! $user) {
+            $verified = $provider === 'google' && ($identity->getRaw()['email_verified'] ?? false) === true;
+            $existing = User::where('email', $email)->first();
+            if ($existing) {
+                if ($verified && ! $existing->is_system_user && ! $existing->social_provider && $existing->password) {
+                    $request->session()->put('social_link', ['provider' => $provider, 'id' => $id, 'email' => $email, 'user' => $existing->id, 'expires' => now()->addMinutes(10)->timestamp]);
 
-        $user->forceFill($this->userAttributes($user, $newUser, $provider, $email))->save();
+                    return to_route('login')->withErrors(['socialite' => 'Log in met je wachtwoord en bevestig de koppeling binnen tien minuten in je profiel.']);
+                }
+
+                return to_route('login')->withErrors(['socialite' => 'Gebruik je oorspronkelijke aanmeldmethode of herstel je wachtwoord.']);
+            }
+            if ($provider === 'google' && ! $verified) {
+                return to_route('login')->withErrors(['socialite' => 'Bevestig eerst je e-mailadres bij Google.']);
+            }
+            $user = new User(['name' => $identity->getName() ?: $identity->getNickname() ?: $email,
+                'email' => $email, 'password' => null, 'social_provider' => $provider, 'social_provider_id' => $id,
+                'avatar' => $identity->getAvatar(), 'avatar_type' => $provider]);
+            if ($verified) {
+                $user->email_verified_at = now();
+            }
+            try {
+                $user->save();
+            } catch (UniqueConstraintViolationException) {
+                return to_route('login')->withErrors(['socialite' => 'Deze identiteit is niet beschikbaar.']);
+            }
+            if (! $verified) {
+                $user->sendEmailVerificationNotification();
+            }
+        }
 
         if ($user->hasEnabledTwoFactorAuthentication()) {
             $request->session()->put([
@@ -76,36 +105,5 @@ class CallbackController extends Controller
         }
 
         return null;
-    }
-
-    private function resolveUser(SocialiteUser $newUser, string $provider, string $email): User
-    {
-        $providerId = $newUser->getId();
-        $user = $providerId
-            ? User::query()
-                ->where('social_provider', $provider)
-                ->where('social_provider_id', $providerId)
-                ->first()
-            : null;
-
-        return $user ?? User::firstOrNew(['email' => $email]);
-    }
-
-    private function userAttributes(User $user, SocialiteUser $newUser, string $provider, string $email): array
-    {
-        $attributes = [
-            'email' => $email,
-            'name' => $newUser->getName() ?: $newUser->getNickname() ?: $user->getAttribute('name') ?: $email,
-            'email_verified_at' => $user->getAttribute('email_verified_at') ?? now(),
-            'social_provider' => $provider,
-            'social_provider_id' => $newUser->getId(),
-        ];
-
-        if (blank($user->getAttribute('avatar')) && filled($newUser->getAvatar())) {
-            $attributes['avatar'] = $newUser->getAvatar();
-            $attributes['avatar_type'] = $provider;
-        }
-
-        return $attributes;
     }
 }

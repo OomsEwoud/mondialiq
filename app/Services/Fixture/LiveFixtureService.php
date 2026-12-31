@@ -3,6 +3,9 @@
 namespace App\Services\Fixture;
 
 use App\Models\Fixture;
+use App\Services\Football\CompetitionConfig;
+use App\Services\Football\DataSettings;
+use App\Support\Competition\CompetitionContext;
 use Illuminate\Support\Facades\Cache;
 
 class LiveFixtureService
@@ -14,7 +17,7 @@ class LiveFixtureService
     public function liveFixtures(): array
     {
         return Cache::remember(
-            self::CACHE_KEY,
+            $this->key(),
             now()->addSeconds(self::CACHE_TTL_SECONDS),
             fn (): array => $this->freshLiveFixtures(),
         );
@@ -22,12 +25,17 @@ class LiveFixtureService
 
     public function forgetCache(): void
     {
-        Cache::forget(self::CACHE_KEY);
+        Cache::forget($this->key());
+    }
+
+    private function key(): string
+    {
+        return ! DataSettings::explicit() ? self::CACHE_KEY : self::CACHE_KEY.':'.md5(json_encode(CompetitionConfig::configured()).':'.config('services.api_football.season'));
     }
 
     private function freshLiveFixtures(): array
     {
-        return Fixture::query()
+        return app(CompetitionContext::class)->visible(Fixture::query())
             ->inProgress()
             ->select([
                 'id',

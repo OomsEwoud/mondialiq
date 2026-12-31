@@ -4,6 +4,17 @@ Gebruik deze lijst als snelle test-cheatsheet voor lokale data-sync, prediction 
 
 Vervang `FIXTURE_ID` door een echte lokale `fixtures.id`, bijvoorbeeld `1169`.
 
+## Pilot met lokaal model
+
+```bash
+php artisan football:api-status
+php artisan football:sync live --dry-run
+php artisan predictions:publish-local --dry-run
+php artisan football:health
+```
+
+Deze controles publiceren niets. De scheduler voert elke 15 minuten `predictions:publish-local` uit. De opdracht zonder `--dry-run` legt de eerste keuze definitief vast. Controleer bij uitval de aantallen per reden en het quotum. Zie [lanceringsdossier](lancering.md).
+
 ## Lokale demo-data
 
 Vul de lokale database met herhaalbare competitie-, team-, wedstrijd-, stand-,
@@ -54,7 +65,7 @@ Bekijk de volledige OpenAI payload-preview, inclusief vaste `instructions`:
 php artisan app:generate-ai-prediction FIXTURE_ID --dry-run --show-instructions
 ```
 
-Genereer een echte AI prediction via OpenAI en sla die op als `source = ai`:
+Alleen na afzonderlijke toestemming voor kosten en publicatie. Dit handmatige OpenAI-commando kan het publicatieslot voor die wedstrijd innemen.
 
 ```bash
 php artisan app:generate-ai-prediction FIXTURE_ID
@@ -128,6 +139,16 @@ Haal spelerstatistieken op voor relevante fixtures:
 
 ```bash
 php artisan app:add-fixture-player-stats
+```
+
+## Football Data Center
+
+Zie [beheer en quotaprognose](football-data-center.md) voor de migratie, configuratie, testresultaten en importprocedure. De status en dry-run hieronder doen geen providerrequests. Start de worker pas na controle van de wachtrij.
+
+```bash
+php artisan football:api-status
+php artisan football:sync predictions --dry-run
+php artisan queue:work football --queue=football --timeout=900 --tries=1
 ```
 
 ## Odds En API Predictions
@@ -264,10 +285,5 @@ php artisan app:show-prediction-context FIXTURE_ID
 php artisan app:generate-ai-prediction FIXTURE_ID --dry-run
 ```
 
-3. Genereer echte AI prediction:
-
-```bash
-php artisan app:generate-ai-prediction FIXTURE_ID
-```
-
-4. Controleer opnieuw of AI prediction zichtbaar is in je app of database.
+3. Controleer lokaal met `php artisan predictions:publish-local --dry-run` welke wedstrijden in aanmerking komen.
+4. Controleer na de geplande publicatie modelversie, aftrap en kansen op de wedstrijdpagina.

@@ -17,6 +17,9 @@ final readonly class CompetitionConfig
     /** @return list<self> */
     public static function configured(?string $explicitPairs = null): array
     {
+        if ($explicitPairs === null && isset(($settings = DataSettings::get())['active'])) {
+            return array_map(fn (string $key) => self::configured($key)[0], $settings['active']);
+        }
         $value = $explicitPairs ?? config('api-football.competitions');
         if ($value === null || $value === '') {
             return [new self((int) config('services.api_football.league_id'), (int) config('services.api_football.season'))];

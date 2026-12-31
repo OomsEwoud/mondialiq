@@ -64,7 +64,7 @@ export default function MondialIQLogo({
                 x="250"
                 y="145"
                 fill={primary}
-                fontFamily="Instrument Sans, ui-sans-serif, system-ui, sans-serif"
+                fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
                 fontSize="82"
                 fontWeight="800"
                 letterSpacing="0"
@@ -75,7 +75,7 @@ export default function MondialIQLogo({
                 x="600"
                 y="145"
                 fill="#70B98E"
-                fontFamily="Instrument Sans, ui-sans-serif, system-ui, sans-serif"
+                fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
                 fontSize="82"
                 fontWeight="900"
                 letterSpacing="0"

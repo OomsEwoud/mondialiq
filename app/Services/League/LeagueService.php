@@ -5,6 +5,7 @@ namespace App\Services\League;
 use App\Models\Country;
 use App\Models\League;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class LeagueService
 {
@@ -19,10 +20,19 @@ class LeagueService
                 continue;
             }
 
+            foreach ($leagueData['seasons'] ?? [] as $season) {
+                if (! is_int($season['year'] ?? null) || $season['year'] < 1900 || $season['year'] > 2100) {
+                    continue;
+                }
+                $rows[] = ['provider_id' => $leaguePayload['external_id'], 'name' => $leaguePayload['name'], 'season' => $season['year'], 'current' => ($season['current'] ?? false) === true, 'starts' => $season['start'] ?? null, 'coverage' => json_encode($season['coverage'] ?? [], JSON_THROW_ON_ERROR), 'observed_at' => now()];
+            }
             League::query()->updateOrCreate(
                 $this->leagueIdentity($leaguePayload),
                 $this->leagueAttributes($leaguePayload, $countries),
             );
+        }
+        foreach (array_chunk($rows ?? [], 200) as $chunk) {
+            DB::table('football_seasons')->upsert($chunk, ['provider_id', 'season'], ['name', 'current', 'starts', 'coverage', 'observed_at']);
         }
     }
 

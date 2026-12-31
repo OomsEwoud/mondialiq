@@ -1,6 +1,7 @@
-import { Form } from '@inertiajs/react';
+import { Form, router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 import DeleteAccountController from '@/actions/App/Http/Controllers/Settings/DeleteAccountController';
+import SendDeletionCodeController from '@/actions/App/Http/Controllers/Settings/SendDeletionCodeController';
 import PasswordInput from '@/components/auth/password/password-input';
 import InputError from '@/components/forms/input-error';
 import { Button } from '@/components/ui/forms/button';
@@ -28,6 +29,7 @@ type Props = {
 };
 
 export default function DeleteUser({ user }: Props) {
+    const [sent, setSent] = useState(false);
     const passwordInput = useRef<HTMLInputElement>(null);
     const [confirmationText, setConfirmationText] = useState('');
     const requiresPassword = user?.has_password ?? true;
@@ -108,6 +110,43 @@ export default function DeleteUser({ user }: Props) {
                                             </div>
                                         ) : (
                                             <div className="text-sm leading-6 text-muted-foreground">
+                                                <Button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        router.post(
+                                                            SendDeletionCodeController.url(),
+                                                            {},
+                                                            {
+                                                                preserveScroll: true,
+                                                                onSuccess: () =>
+                                                                    setSent(
+                                                                        true,
+                                                                    ),
+                                                            },
+                                                        )
+                                                    }
+                                                >
+                                                    {sent
+                                                        ? 'Code opnieuw sturen'
+                                                        : 'Stuur code per e-mail'}
+                                                </Button>
+                                                <Label htmlFor="deletion-code">
+                                                    E-mailcode (5 minuten
+                                                    geldig)
+                                                </Label>
+                                                <Input
+                                                    id="deletion-code"
+                                                    name="deletion_code"
+                                                    required
+                                                    autoComplete="one-time-code"
+                                                    inputMode="numeric"
+                                                    maxLength={8}
+                                                />
+                                                <InputError
+                                                    message={
+                                                        errors.deletion_code
+                                                    }
+                                                />
                                                 Dit verwijdert alleen je
                                                 MondialIQ- account, niet je
                                                 gekoppelde
@@ -116,6 +155,9 @@ export default function DeleteUser({ user }: Props) {
                                         )}
 
                                         <div className="grid gap-2">
+                                            <InputError
+                                                message={errors.confirmation}
+                                            />
                                             <Label
                                                 htmlFor="delete-confirmation"
                                                 className={
@@ -126,6 +168,7 @@ export default function DeleteUser({ user }: Props) {
                                             </Label>
                                             <Input
                                                 id="delete-confirmation"
+                                                name="confirmation"
                                                 value={confirmationText}
                                                 onChange={(event) =>
                                                     setConfirmationText(

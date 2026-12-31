@@ -29,9 +29,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class Prediction extends Model
 {
+    protected $hidden = ['award_snapshot', 'ai_publication'];
+
     protected function casts(): array
     {
         return [
+            'award_snapshot' => 'array',
+            'ai_publication' => 'array',
             'source' => PredictionTypes::class,
             'visibility' => 'string',
             'total_goals' => 'float',
@@ -47,6 +51,19 @@ class Prediction extends Model
 
     protected static function booted(): void
     {
+        static::updating(function (Prediction $prediction): void {
+            if ($prediction->getRawOriginal('source') === 'ai' || $prediction->source === PredictionTypes::Ai) {
+                if (array_diff(array_keys($prediction->getDirty()), ['points', 'points_awarded_at', 'award_snapshot', 'updated_at'])) {
+                    throw new \DomainException('Gepubliceerde AI-voorspellingen zijn onveranderlijk.');
+                }
+            }
+        });
+        static::deleting(function (Prediction $prediction): void {
+            if ($prediction->source === PredictionTypes::Ai) {
+                throw new \DomainException('Gepubliceerde AI-voorspellingen kunnen niet worden gewist.');
+            }
+        });
+
         static::saved(function (Prediction $prediction): void {
             if ($prediction->points_awarded_at === null) {
                 return;
@@ -158,7 +175,7 @@ class Prediction extends Model
             return false;
         }
 
-        if ($this->fixture && $this->fixture->hasStarted()) {
+        if ($this->fixture && ! $this->fixture->acceptsPredictions()) {
             return false;
         }
 

@@ -16,6 +16,8 @@ export default function Footer() {
             window.Atbound?.showConsentBanner
         ) {
             window.Atbound.showConsentBanner();
+        } else {
+            window.location.assign(privacy.url());
         }
     };
 

@@ -162,6 +162,9 @@ class SyncFootball extends Command
     private function referenceData(): int
     {
         $pairs = array_map(fn (CompetitionConfig $pair): string => $pair->key(), CompetitionConfig::configured());
+        if (! $pairs) {
+            return self::SUCCESS;
+        }
         sort($pairs);
         foreach (['countries', 'leagues', 'teams', 'bookmakers', 'coaches', 'venues'] as $dataset) {
             $key = 'football:reference:'.$dataset.':'.hash('sha256', implode(',', $pairs));

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Builder;
@@ -21,7 +22,7 @@ use Spatie\Permission\Traits\HasRoles;
 
 #[Fillable(['name', 'email', 'password', 'avatar', 'avatar_type', 'social_provider', 'social_provider_id', 'is_system_user'])]
 #[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
-class User extends Authenticatable implements FilamentUser
+class User extends Authenticatable implements FilamentUser, MustVerifyEmail
 {
     use HasFactory, HasRoles, Notifiable, TwoFactorAuthenticatable;
 
@@ -65,7 +66,7 @@ class User extends Authenticatable implements FilamentUser
 
     public function userPreference(): UserPreference
     {
-        return $this->preference ?? $this->preference()->create([
+        return $this->preference ?? $this->preference()->firstOrCreate([], [
             'predictions_visibility' => 'public',
             'default_prediction_visibility' => 'public',
             'show_on_leaderboards' => true,
@@ -150,7 +151,15 @@ class User extends Authenticatable implements FilamentUser
 
         return Str::startsWith($avatar, ['http://', 'https://'])
             ? $avatar
-            : Storage::url($avatar);
+            : Storage::disk('public')->url($avatar);
+    }
+
+    public function removeUploadedAvatar(): void
+    {
+        if ($this->avatar_type === 'upload' && preg_match('~^avatars/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$~D', (string) $this->avatar)
+            && ! self::where('avatar', $this->avatar)->exists()) {
+            Storage::disk('public')->delete($this->avatar);
+        }
     }
 
     public function canAccessPanel(Panel $panel): bool

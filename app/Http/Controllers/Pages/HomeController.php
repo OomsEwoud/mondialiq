@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Fixture;
 use App\Models\User;
 use App\Services\Fixture\LiveFixtureService;
+use App\Services\Football\DataSettings;
+use App\Support\Competition\CompetitionContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
@@ -17,17 +19,23 @@ class HomeController extends Controller
 
     public function __invoke(
         Request $request,
+        CompetitionContext $context,
         LiveFixtureService $liveFixtureService,
     ): Response {
         return Inertia::render('home', [
-            'upcomingFixtures' => $request->user() ? $this->upcomingFixtures($request->user()) : [],
+            'competitions' => fn () => $context->configured(Fixture::query())
+                ->whereNotNull('external_id')->whereNotBetween('external_id', [99000000, 99000999])
+                ->with('league:id,name')->select(['league_id', 'season'])->distinct()->orderBy('league_id')->orderByDesc('season')
+                ->get()->map(fn (Fixture $fixture) => ['id' => $fixture->league_id, 'name' => $fixture->league->name, 'season' => $fixture->season]),
+            'upcomingFixtures' => $request->user() ? $this->upcomingFixtures($request->user(), $context) : [],
             'liveFixtures' => $request->user() ? $liveFixtureService->liveFixtures() : [],
         ]);
     }
 
-    private function upcomingFixtures(?User $user): Collection
+    private function upcomingFixtures(?User $user, CompetitionContext $context): Collection
     {
-        return Fixture::query()
+        return $context->withoutArchive(Fixture::query())
+            ->when(DataSettings::explicit(), fn ($query) => $query->forConfiguredCompetition())
             ->with([
                 'homeTeam:id,name,code,logo_url',
                 'awayTeam:id,name,code,logo_url',
